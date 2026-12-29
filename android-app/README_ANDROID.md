@@ -18,7 +18,7 @@ Min SDK 29 (Android 10) / target SDK 31, compileSdk 34.
 The app needs the **streaming ONNX** export (frontend + step graphs) plus the mel filterbank. From this repo, with the GigaAM env available:
 
 ```powershell
-# from android-gigaam-voice-transfer/android-app
+# from android-gigaam-voice-relay/android-app
 python export_mobile_onnx.py --model v4_rnnt --out model --future-context-ms 160
 ```
 
