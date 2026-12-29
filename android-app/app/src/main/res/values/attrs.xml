@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <declare-styleable name="HelpLabel">
+        <!-- Field/section title shown on the left. -->
+        <attr name="labelText" format="string" />
+        <!-- Help text shown when the "?" icon is tapped. -->
+        <attr name="helpText" format="string" />
+        <!-- Optional title for the help dialog (defaults to labelText). -->
+        <attr name="helpTitle" format="string" />
+        <!-- Render the label in bold (section headings). -->
+        <attr name="labelBold" format="boolean" />
+    </declare-styleable>
+</resources>

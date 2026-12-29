@@ -5,17 +5,38 @@
     android:orientation="vertical"
     android:padding="12dp">
 
-    <!-- Constant height (always 2 lines): any height change here would resize
-         the transcript viewport below and clamp its scrollY (log jumps). -->
-    <TextView
-        android:id="@+id/statusText"
+    <!-- Top row: status text on the left, settings gear icon in the right
+         corner (replaces the old full-width "Settings" button). -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:minLines="2"
-        android:maxLines="2"
-        android:ellipsize="end"
-        android:text="Offline GigaAM (ONNX). Configure model path and sources in Settings."
-        android:textSize="12sp" />
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <!-- Constant height (always 2 lines): any height change here would
+             resize the transcript viewport below and clamp its scrollY (log
+             jumps). -->
+        <TextView
+            android:id="@+id/statusText"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:minLines="2"
+            android:maxLines="2"
+            android:ellipsize="end"
+            android:text="Offline GigaAM (ONNX). Configure model path and sources in Settings."
+            android:textSize="12sp" />
+
+        <ImageButton
+            android:id="@+id/settingsBtn"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/settings"
+            android:padding="9dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_gear" />
+    </LinearLayout>
 
     <TextView
         android:id="@+id/modelPathLabel"
@@ -29,12 +50,6 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal">
-        <Button
-            android:id="@+id/settingsBtn"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="Settings" />
         <Button
             android:id="@+id/startBtn"
             android:layout_width="0dp"

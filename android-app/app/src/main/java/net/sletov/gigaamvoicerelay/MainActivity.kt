@@ -97,7 +97,7 @@ class MainActivity : AppCompatActivity() {
         adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, sourceItems)
         sourcesList.adapter = adapter
 
-        findViewById<Button>(R.id.settingsBtn).setOnClickListener {
+        findViewById<android.widget.ImageButton>(R.id.settingsBtn).setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
 

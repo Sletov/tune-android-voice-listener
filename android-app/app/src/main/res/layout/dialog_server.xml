@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Add/edit dialog for one text-relay server (code word -> dialogue).
+     Opened by the "Add server" button (empty fields) or by tapping an
+     existing entry (fields pre-filled). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingStart="20dp"
+    android:paddingEnd="20dp"
+    android:paddingTop="16dp"
+    android:paddingBottom="8dp">
+
+    <EditText
+        android:id="@+id/dialogServerHost"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:hint="host"
+        android:inputType="text"
+        android:singleLine="true" />
+
+    <EditText
+        android:id="@+id/dialogServerPort"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:hint="port"
+        android:inputType="number"
+        android:singleLine="true" />
+
+    <EditText
+        android:id="@+id/dialogServerCodeWords"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:hint="code words, comma separated (алло, гоможи)"
+        android:inputType="text"
+        android:singleLine="true" />
+
+    <EditText
+        android:id="@+id/dialogServerStopWords"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:hint="stop words, comma separated (отбой, стоп) — optional"
+        android:inputType="text"
+        android:singleLine="true" />
+</LinearLayout>

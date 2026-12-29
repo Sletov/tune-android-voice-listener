@@ -8,7 +8,9 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.view.View
@@ -17,12 +19,15 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.ListView
 import android.widget.Spinner
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -32,35 +37,47 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipInputStream
 
+/**
+ * Settings screen.
+ *
+ * There is no Save button: every scalar field is persisted (and applied to a
+ * running service) automatically a short pause after the user stops editing
+ * it, and the source / server lists are persisted the moment their add/edit
+ * dialog is confirmed. Each field's explanation sits behind a "?" icon
+ * (HelpLabel) instead of an always-visible hint paragraph. Audio sources and
+ * text servers are managed through modal dialogs: "Add …" opens an empty
+ * dialog, tapping an existing entry opens it pre-filled for editing, and a
+ * trash icon removes it.
+ */
 class SettingsActivity : AppCompatActivity() {
     private lateinit var modelPathInput: EditText
-    private lateinit var hostInput: EditText
-    private lateinit var portInput: EditText
     private lateinit var silencePauseInput: EditText
-    private lateinit var serverHostInput: EditText
-    private lateinit var serverPortInput: EditText
-    private lateinit var serverCodeWordsInput: EditText
-    private lateinit var serverStopWordsInput: EditText
     private lateinit var endDialogueTimeoutInput: EditText
+    private lateinit var volumeLevelInput: EditText
     private lateinit var stopPortInput: EditText
     private lateinit var micCheckBox: CheckBox
     private lateinit var modeSpinner: Spinner
-    private lateinit var volumeLevelInput: EditText
-    private lateinit var sourceControlHostInput: EditText
-    private lateinit var sourceControlPortInput: EditText
     private lateinit var listenAudioPortInput: EditText
     private lateinit var listenHttpPortInput: EditText
     private lateinit var relaySettingsGroup: View
     private lateinit var listeningSettingsGroup: View
     private lateinit var list: ListView
-    private lateinit var adapter: ArrayAdapter<String>
-    private val sourceItems = ArrayList<String>()
     private lateinit var serverList: ListView
-    private lateinit var serverAdapter: ArrayAdapter<String>
+
+    // Typed source-of-truth lists; the list adapters render them and the
+    // add/edit dialogs mutate them, then persist.
+    private val sourceItems = ArrayList<AudioSource>()
     private val serverItems = ArrayList<TextServer>()
-    private val serverDisplay = ArrayList<String>()
+    private lateinit var sourceAdapter: ConfigItemAdapter<AudioSource>
+    private lateinit var serverAdapter: ConfigItemAdapter<TextServer>
+
     private var service: RecognitionService? = null
     private var bound = false
+
+    // Debounced auto-save: fields are persisted a short pause after the last
+    // edit, so there is no Save button yet changes are not lost.
+    private val saveHandler = Handler(Looper.getMainLooper())
+    private var pendingSave: Runnable? = null
 
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -92,7 +109,7 @@ class SettingsActivity : AppCompatActivity() {
         micCheckBox.isChecked = granted
         persistPhoneMic(granted)
         if (!granted) {
-            Toast.makeText(this, "Microphone permission is required to listen to the phone mic", Toast.LENGTH_LONG).show()
+            toast("Microphone permission is required to listen to the phone mic")
         }
     }
 
@@ -103,7 +120,7 @@ class SettingsActivity : AppCompatActivity() {
      */
     private val listenPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) {
-            Toast.makeText(this, "Microphone permission is required for listening mode", Toast.LENGTH_LONG).show()
+            toast("Microphone permission is required for listening mode")
         }
     }
 
@@ -112,25 +129,17 @@ class SettingsActivity : AppCompatActivity() {
         setContentView(R.layout.activity_settings)
 
         modelPathInput = findViewById(R.id.modelPathInput)
-        hostInput = findViewById(R.id.sourceHostInput)
-        portInput = findViewById(R.id.sourcePortInput)
         silencePauseInput = findViewById(R.id.silencePauseInput)
-        list = findViewById(R.id.settingsSourcesList)
-        serverHostInput = findViewById(R.id.serverHostInput)
-        serverPortInput = findViewById(R.id.serverPortInput)
-        serverCodeWordsInput = findViewById(R.id.serverCodeWordsInput)
-        serverStopWordsInput = findViewById(R.id.serverStopWordsInput)
         endDialogueTimeoutInput = findViewById(R.id.endDialogueTimeoutInput)
+        volumeLevelInput = findViewById(R.id.volumeLevelInput)
         stopPortInput = findViewById(R.id.stopPortInput)
         micCheckBox = findViewById(R.id.usePhoneMicCheck)
         modeSpinner = findViewById(R.id.modeSpinner)
-        volumeLevelInput = findViewById(R.id.volumeLevelInput)
-        sourceControlHostInput = findViewById(R.id.sourceControlHostInput)
-        sourceControlPortInput = findViewById(R.id.sourceControlPortInput)
         listenAudioPortInput = findViewById(R.id.listenAudioPortInput)
         listenHttpPortInput = findViewById(R.id.listenHttpPortInput)
         relaySettingsGroup = findViewById(R.id.relaySettingsGroup)
         listeningSettingsGroup = findViewById(R.id.listeningSettingsGroup)
+        list = findViewById(R.id.settingsSourcesList)
         serverList = findViewById(R.id.settingsServersList)
 
         modelPathInput.setText(Prefs.getModelPath(this))
@@ -141,7 +150,6 @@ class SettingsActivity : AppCompatActivity() {
         listenAudioPortInput.setText(Prefs.getListenAudioPort(this).toString())
         listenHttpPortInput.setText(Prefs.getListenHttpPort(this).toString())
         micCheckBox.isChecked = Prefs.getUsePhoneMic(this)
-
         // Operating mode selector: the app runs in exactly one mode at a time.
         val modeNames = listOf("Listening (mic → TCP stream, no model)", "Relay (model → text servers)")
         val modeAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, modeNames)
@@ -176,27 +184,31 @@ class SettingsActivity : AppCompatActivity() {
                 persistPhoneMic(want)
             }
         }
+        findViewById<ImageButton>(R.id.micHelpBtn).setOnClickListener {
+            showHelp(
+                "Listen to phone microphone",
+                "The phone itself becomes an audio source: speech is recognized from the built-in microphone, so no external mic-to-TCP software is needed on this phone. Works in addition to the TCP sources below; asks for the microphone permission when turned on."
+            )
+        }
+
+        // Audio sources list: tap an entry to edit it, trash icon to remove.
+        // Clicks are handled by the row view inside the adapter (a ListView
+        // item-click listener does not fire for rows with a clickable child).
         sourceItems.clear()
-        sourceItems.addAll(Prefs.getSources(this).map { it.toString() })
+        sourceItems.addAll(Prefs.getSources(this))
+        sourceAdapter = ConfigItemAdapter(this, sourceItems, { it.toString() },
+            { pos -> showSourceDialog(pos) }) { pos -> deleteSource(pos) }
+        list.adapter = sourceAdapter
 
-        adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, sourceItems)
-        list.adapter = adapter
-
+        // Text relay servers list: tap an entry to edit it, trash icon to remove.
         serverItems.clear()
         serverItems.addAll(Prefs.getTextServers(this))
-        refreshServerDisplay()
-        serverAdapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, serverDisplay)
+        serverAdapter = ConfigItemAdapter(this, serverItems, { it.toString() },
+            { pos -> showServerDialog(pos) }) { pos -> deleteServer(pos) }
         serverList.adapter = serverAdapter
 
-        bindService(Intent(this, RecognitionService::class.java), conn, Context.BIND_AUTO_CREATE)
-
-        val helpBox = findViewById<android.view.View>(R.id.modelHelpBox)
-        val helpBtn = findViewById<Button>(R.id.modelHelpBtn)
-        helpBtn.setOnClickListener {
-            val show = helpBox.visibility != android.view.View.VISIBLE
-            helpBox.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
-            helpBtn.setText(if (show) R.string.hide_model_help else R.string.show_model_help)
-        }
+        findViewById<Button>(R.id.addSourceBtn).setOnClickListener { showSourceDialog(null) }
+        findViewById<Button>(R.id.addServerBtn).setOnClickListener { showServerDialog(null) }
 
         findViewById<Button>(R.id.resetModelPathBtn).setOnClickListener {
             modelPathInput.setText(Prefs.defaultModelDir(this))
@@ -208,215 +220,248 @@ class SettingsActivity : AppCompatActivity() {
             pickModelArchive.launch(arrayOf("*/*"))
         }
 
-        findViewById<Button>(R.id.addSourceBtn).setOnClickListener {
-            val host = hostInput.text.toString().trim()
-            val port = portInput.text.toString().trim().toIntOrNull()
-            val ctrlHost = sourceControlHostInput.text.toString().trim()
-            val ctrlText = sourceControlPortInput.text.toString().trim()
-            val controlPort = if (ctrlText.isEmpty()) null else ctrlText.toIntOrNull()
-            if (host.isEmpty()) {
-                Toast.makeText(this, "Enter host", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            if (port == null || port !in 1..65535) {
-                Toast.makeText(this, "Enter a valid port (1-65535)", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            // control endpoint is optional, but host and port go together
-            if (ctrlHost.isEmpty() != (controlPort == null)) {
-                Toast.makeText(this, "Control endpoint needs both host and port (or neither)", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            if (controlPort != null && controlPort !in 1..65535) {
-                Toast.makeText(this, "Control port must be 1-65535", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val key = "$host:$port"
-            val display = if (controlPort != null) "$key -> $ctrlHost:$controlPort" else key
-            // replace an existing entry for the same host:port (control endpoint may change)
-            val existing = sourceItems.indexOfFirst { it == key || it.startsWith("$key -> ") }
-            if (existing >= 0) {
-                sourceItems[existing] = display
-            } else {
-                sourceItems.add(display)
-            }
-            adapter.notifyDataSetChanged()
-            persistSources() // keep the list even if Settings is closed without Save
-            hostInput.setText("")
-            sourceControlHostInput.setText("")
-            sourceControlPortInput.setText("")
-        }
+        bindService(Intent(this, RecognitionService::class.java), conn, Context.BIND_AUTO_CREATE)
 
-        list.setOnItemClickListener { _, _, pos, _ ->
-            sourceItems.removeAt(pos)
-            adapter.notifyDataSetChanged()
-            persistSources()
-        }
+        // Auto-save: persist (and apply) the scalar fields a short pause after
+        // the last edit. Attached after the initial setText() calls above so
+        // the programmatic fill does not schedule a save.
+        modelPathInput.doAfterTextChanged { scheduleAutoSave() }
+        silencePauseInput.doAfterTextChanged { scheduleAutoSave() }
+        endDialogueTimeoutInput.doAfterTextChanged { scheduleAutoSave() }
+        volumeLevelInput.doAfterTextChanged { scheduleAutoSave() }
+        stopPortInput.doAfterTextChanged { scheduleAutoSave() }
+        listenAudioPortInput.doAfterTextChanged { scheduleAutoSave() }
+        listenHttpPortInput.doAfterTextChanged { scheduleAutoSave() }
+    }
 
-        findViewById<Button>(R.id.addServerBtn).setOnClickListener {
-            val host = serverHostInput.text.toString().trim()
-            val portText = serverPortInput.text.toString().trim()
-            val port = if (portText.isEmpty()) Prefs.DEFAULT_TEXT_SERVER_PORT else portText.toIntOrNull()
-            val words = serverCodeWordsInput.text.toString()
-                .split(',')
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .distinct()
-            val stops = serverStopWordsInput.text.toString()
-                .split(',')
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .distinct()
-            if (host.isEmpty()) {
-                Toast.makeText(this, "Enter server host", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            if (port == null || port !in 1..65535) {
-                Toast.makeText(this, "Enter a valid port (1-65535)", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            if (words.isEmpty()) {
-                Toast.makeText(this, "Enter at least one code word (comma separated)", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            // same host:port -> merge code/stop words into the existing entry
-            val existing = serverItems.firstOrNull { it.host == host && it.port == port }
-            if (existing != null) {
-                serverItems[serverItems.indexOf(existing)] = existing.copy(
-                    codeWords = (existing.codeWords + words).distinct(),
-                    stopWords = (existing.stopWords + stops).distinct()
-                )
-            } else {
-                serverItems.add(TextServer(host, port, words, stops))
-            }
-            refreshServerDisplay()
-            serverAdapter.notifyDataSetChanged()
-            persistTextServers() // keep the list even if Settings is closed without Save
-            serverHostInput.setText("")
-            serverCodeWordsInput.setText("")
-            serverStopWordsInput.setText("")
-        }
+    // ------------------------------------------------------------------
+    // Auto-save: debounce + per-group persist routines
+    // ------------------------------------------------------------------
 
-        serverList.setOnItemClickListener { _, _, pos, _ ->
-            serverItems.removeAt(pos)
-            refreshServerDisplay()
-            serverAdapter.notifyDataSetChanged()
-            persistTextServers()
+    /** Schedules a debounced persist of the fields of the visible groups. */
+    private fun scheduleAutoSave() {
+        pendingSave?.let { saveHandler.removeCallbacks(it) }
+        val save = Runnable {
+            pendingSave = null
+            if (relaySettingsGroup.visibility == View.VISIBLE) {
+                persistRelayFields()
+            }
+            if (listeningSettingsGroup.visibility == View.VISIBLE) {
+                persistListeningPorts()
+            }
         }
+        pendingSave = save
+        saveHandler.postDelayed(save, 600)
+    }
 
-        findViewById<Button>(R.id.saveBtn).setOnClickListener {
-            val modelPath = modelPathInput.text.toString().trim().ifEmpty { Prefs.defaultModelDir(this) }
-            val sources = parseSourceItems()
-            val silencePause = silencePauseInput.text.toString().trim().toIntOrNull()
-            if (silencePause == null || silencePause !in 0..Prefs.MAX_SILENCE_PAUSE_MS) {
-                Toast.makeText(
-                    this,
-                    "Enter silence pause in ms (0-${Prefs.MAX_SILENCE_PAUSE_MS}, 0 = off)",
-                    Toast.LENGTH_SHORT
-                ).show()
-                return@setOnClickListener
-            }
-            val endDialogueTimeout = endDialogueTimeoutInput.text.toString().trim().toIntOrNull()
-            if (endDialogueTimeout == null || endDialogueTimeout !in 0..Prefs.MAX_END_DIALOGUE_TIMEOUT_S) {
-                Toast.makeText(
-                    this,
-                    "Enter end dialogue timeout in s (0-${Prefs.MAX_END_DIALOGUE_TIMEOUT_S}, 0 = off)",
-                    Toast.LENGTH_SHORT
-                ).show()
-                return@setOnClickListener
-            }
-            val stopPort = stopPortInput.text.toString().trim().toIntOrNull()
-            if (stopPort == null || stopPort !in 1..65535) {
-                Toast.makeText(this, "Enter stop callback port (1-65535)", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val volumeLevel = volumeLevelInput.text.toString().trim().toDoubleOrNull()
-            if (volumeLevel == null || volumeLevel !in 0.05..1.0) {
-                Toast.makeText(this, "Enter volume level (0.05-1.0)", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val listenAudioPort = listenAudioPortInput.text.toString().trim().toIntOrNull()
-            if (listenAudioPort == null || listenAudioPort !in 1..65535) {
-                Toast.makeText(this, "Enter audio stream port (1-65535)", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val listenHttpPort = listenHttpPortInput.text.toString().trim().toIntOrNull()
-            if (listenHttpPort == null || listenHttpPort !in 1..65535) {
-                Toast.makeText(this, "Enter HTTP API port (1-65535)", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            Prefs.setModelPath(this, modelPath)
-            Prefs.saveSources(this, sources)
-            Prefs.setSilencePauseMs(this, silencePause)
-            Prefs.setEndDialogueTimeoutS(this, endDialogueTimeout)
-            Prefs.setStopCallbackPort(this, stopPort)
-            Prefs.setVolumeLevel(this, volumeLevel)
-            Prefs.setListenAudioPort(this, listenAudioPort)
-            Prefs.setListenHttpPort(this, listenHttpPort)
-            Prefs.saveTextServers(this, serverItems)
-            Prefs.setUsePhoneMic(this, micCheckBox.isChecked)
-            service?.applySilenceSettings(silencePause)
-            service?.applyEndDialogueTimeout(endDialogueTimeout)
-            service?.applyStopCallbackPort(stopPort)
-            service?.applyVolumeLevel(volumeLevel)
-            service?.applyListenPorts(listenAudioPort, listenHttpPort)
-            service?.applyTextServers(serverItems)
-            service?.applyPhoneMic(micCheckBox.isChecked)
-            service?.applySettings(sources, modelPath)
-            Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
-            finish()
+    /** Persists pending edits immediately (mode switch / onPause / back). */
+    private fun flushAutoSave() {
+        pendingSave?.let {
+            saveHandler.removeCallbacks(it)
+            pendingSave = null
+            it.run()
         }
     }
 
-    /** Rebuild the display strings for the text-server list. */
-    private fun refreshServerDisplay() {
-        serverDisplay.clear()
-        serverDisplay.addAll(serverItems.map { it.toString() })
+    /** Persists (and applies to the service) the scalar fields of the RELAY
+     * group. Invalid fields are reported with a toast and simply not
+     * persisted; nothing is lost because the typed text stays in the field. */
+    private fun persistRelayFields() {
+        Prefs.setModelPath(this, modelPathInput.text.toString().trim().ifEmpty { Prefs.defaultModelDir(this) })
+
+        val silence = silencePauseInput.text.toString().trim().toIntOrNull()
+        if (silence == null || silence !in 0..Prefs.MAX_SILENCE_PAUSE_MS) {
+            toast("Silence pause must be 0-${Prefs.MAX_SILENCE_PAUSE_MS} ms")
+            return
+        }
+        Prefs.setSilencePauseMs(this, silence)
+        service?.applySilenceSettings(silence)
+
+        val timeout = endDialogueTimeoutInput.text.toString().trim().toIntOrNull()
+        if (timeout == null || timeout !in 0..Prefs.MAX_END_DIALOGUE_TIMEOUT_S) {
+            toast("End dialogue timeout must be 0-${Prefs.MAX_END_DIALOGUE_TIMEOUT_S} s")
+            return
+        }
+        Prefs.setEndDialogueTimeoutS(this, timeout)
+        service?.applyEndDialogueTimeout(timeout)
+
+        val volume = volumeLevelInput.text.toString().trim().toDoubleOrNull()
+        if (volume == null || volume !in 0.05..1.0) {
+            toast("Volume level must be 0.05-1.0")
+            return
+        }
+        Prefs.setVolumeLevel(this, volume)
+        service?.applyVolumeLevel(volume)
+
+        val stopPort = stopPortInput.text.toString().trim().toIntOrNull()
+        if (stopPort == null || stopPort !in 1..65535) {
+            toast("Stop callback port must be 1-65535")
+            return
+        }
+        Prefs.setStopCallbackPort(this, stopPort)
+        service?.applyStopCallbackPort(stopPort)
     }
 
-    /** Persist text servers immediately and apply them to a bound service. */
-    private fun persistTextServers() {
+    /** Persists (and applies) the two listening-mode port fields. */
+    private fun persistListeningPorts() {
+        val audio = listenAudioPortInput.text.toString().trim().toIntOrNull()
+        if (audio == null || audio !in 1..65535) {
+            toast("Audio stream port must be 1-65535")
+            return
+        }
+        val http = listenHttpPortInput.text.toString().trim().toIntOrNull()
+        if (http == null || http !in 1..65535) {
+            toast("HTTP API port must be 1-65535")
+            return
+        }
+        Prefs.setListenAudioPort(this, audio)
+        Prefs.setListenHttpPort(this, http)
+        service?.applyListenPorts(audio, http)
+    }
+
+    /** Turns the phone-mic source on/off and persists the decision. */
+    private fun persistPhoneMic(enabled: Boolean) {
+        Prefs.setUsePhoneMic(this, enabled)
+        service?.applyPhoneMic(enabled)
+    }
+
+    /** Shows a field/section help text in a dialog. */
+    private fun showHelp(title: String, message: String) {
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
+
+    // ------------------------------------------------------------------
+    // Audio sources / text servers: add / edit / delete (persisted on change)
+    // ------------------------------------------------------------------
+
+    /** Add (index == null) or edit (index != null) one audio source. */
+    private fun showSourceDialog(index: Int?) {
+        val view = layoutInflater.inflate(R.layout.dialog_source, null)
+        val hostInput = view.findViewById<EditText>(R.id.dialogSourceHost)
+        val portInput = view.findViewById<EditText>(R.id.dialogSourcePort)
+        val ctlHostInput = view.findViewById<EditText>(R.id.dialogSourceControlHost)
+        val ctlPortInput = view.findViewById<EditText>(R.id.dialogSourceControlPort)
+        if (index != null && index in sourceItems.indices) {
+            val s = sourceItems[index]
+            hostInput.setText(s.host)
+            portInput.setText(s.port.toString())
+            ctlHostInput.setText(s.controlHost ?: "")
+            ctlPortInput.setText(s.controlPort?.toString() ?: "")
+        }
+        val title = if (index == null) "Add audio source" else "Edit audio source"
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(view)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val host = hostInput.text.toString().trim()
+                val port = portInput.text.toString().trim().toIntOrNull()
+                if (host.isEmpty() || port == null || port !in 1..65535) {
+                    toast("Source: host required, port must be 1-65535")
+                    return@setPositiveButton
+                }
+                // control endpoint is optional, but host and port go together
+                val ctlHost = ctlHostInput.text.toString().trim()
+                val ctlPortText = ctlPortInput.text.toString().trim()
+                val ctlPort = if (ctlPortText.isEmpty()) null else ctlPortText.toIntOrNull()
+                if (ctlHost.isEmpty() != (ctlPort == null)) {
+                    toast("Control endpoint needs both host and port (or neither)")
+                    return@setPositiveButton
+                }
+                if (ctlPort != null && ctlPort !in 1..65535) {
+                    toast("Control port must be 1-65535")
+                    return@setPositiveButton
+                }
+                val source = AudioSource(host, port, ctlHost.ifEmpty { null }, ctlPort)
+                if (index == null) sourceItems.add(source) else sourceItems[index] = source
+                Prefs.saveSources(this, sourceItems)
+                service?.applySettings(sourceItems, Prefs.getModelPath(this))
+                refreshLists()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun deleteSource(index: Int) {
+        if (index !in sourceItems.indices) return
+        sourceItems.removeAt(index)
+        Prefs.saveSources(this, sourceItems)
+        service?.applySettings(sourceItems, Prefs.getModelPath(this))
+        refreshLists()
+    }
+
+    /** Add (index == null) or edit (index != null) one text relay server. */
+    private fun showServerDialog(index: Int?) {
+        val view = layoutInflater.inflate(R.layout.dialog_server, null)
+        val hostInput = view.findViewById<EditText>(R.id.dialogServerHost)
+        val portInput = view.findViewById<EditText>(R.id.dialogServerPort)
+        val codeInput = view.findViewById<EditText>(R.id.dialogServerCodeWords)
+        val stopInput = view.findViewById<EditText>(R.id.dialogServerStopWords)
+        if (index != null && index in serverItems.indices) {
+            val s = serverItems[index]
+            hostInput.setText(s.host)
+            portInput.setText(s.port.toString())
+            codeInput.setText(s.codeWords.joinToString(", "))
+            stopInput.setText(s.stopWords.joinToString(", "))
+        }
+        val title = if (index == null) "Add text relay server" else "Edit text relay server"
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(view)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val host = hostInput.text.toString().trim()
+                val portText = portInput.text.toString().trim()
+                val port = if (portText.isEmpty()) Prefs.DEFAULT_TEXT_SERVER_PORT else portText.toIntOrNull()
+                val codeWords = codeInput.text.toString().split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                val stopWords = stopInput.text.toString().split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                if (host.isEmpty()) {
+                    toast("Server: host required")
+                    return@setPositiveButton
+                }
+                if (port == null || port !in 1..65535) {
+                    toast("Server: port must be 1-65535")
+                    return@setPositiveButton
+                }
+                if (codeWords.isEmpty()) {
+                    toast("Server: at least one code word is required")
+                    return@setPositiveButton
+                }
+                val server = TextServer(host, port, codeWords, stopWords)
+                if (index == null) serverItems.add(server) else serverItems[index] = server
+                Prefs.saveTextServers(this, serverItems)
+                service?.applyTextServers(serverItems)
+                refreshLists()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun deleteServer(index: Int) {
+        if (index !in serverItems.indices) return
+        serverItems.removeAt(index)
         Prefs.saveTextServers(this, serverItems)
         service?.applyTextServers(serverItems)
+        refreshLists()
     }
 
-    /**
-     * Parse current list entries into AudioSource objects. Accepted formats:
-     * "host:port" and "host:port -> ctrlHost:ctrlPort" (control endpoint
-     * optional).
-     */
-    private fun parseSourceItems(): List<AudioSource> = sourceItems.mapNotNull {
-        val (audioPart, ctrlPart) = if (it.contains(" -> ")) {
-            it.substringBefore(" -> ").trim() to it.substringAfter(" -> ").trim()
-        } else {
-            it.trim() to null
-        }
-        val ap = audioPart.split(':')
-        if (ap.size != 2) return@mapNotNull null
-        val h = ap[0].trim()
-        val p = ap[1].trim().toIntOrNull() ?: return@mapNotNull null
-        if (h.isEmpty() || p !in 1..65535) return@mapNotNull null
-        if (ctrlPart == null) return@mapNotNull AudioSource(h, p)
-        val cp = ctrlPart.split(':')
-        if (cp.size != 2) return@mapNotNull null
-        val ch = cp[0].trim()
-        val cport = cp[1].trim().toIntOrNull() ?: return@mapNotNull null
-        if (ch.isEmpty() || cport !in 1..65535) return@mapNotNull null
-        AudioSource(h, p, ch, cport)
+    /** Re-binds both list adapters after any add/edit/delete. */
+    private fun refreshLists() {
+        sourceAdapter.notifyDataSetChanged()
+        serverAdapter.notifyDataSetChanged()
     }
 
-    /** Persist sources immediately and apply them to a bound service. */
-    private fun persistSources() {
-        val sources = parseSourceItems()
-        Prefs.saveSources(this, sources)
-        service?.applySettings(sources, Prefs.getModelPath(this))
-    }
+    // ------------------------------------------------------------------
+    // Model import (SAF folder / ZIP archive)
+    // ------------------------------------------------------------------
 
     /** Copy files from a SAF-picked folder into the app's default model directory. */
     private fun importModelFolder(treeUri: Uri) {
         val destDir = File(Prefs.defaultModelDir(this))
         if (!destDir.exists() && !destDir.mkdirs()) {
-            Toast.makeText(this, "Cannot create ${destDir.absolutePath}", Toast.LENGTH_LONG).show()
+            toast("Cannot create ${destDir.absolutePath}")
             return
         }
         try {
@@ -439,9 +484,9 @@ class SettingsActivity : AppCompatActivity() {
                 }
             }
             modelPathInput.setText(destDir.absolutePath)
-            Toast.makeText(this, "Imported $count file(s) to ${destDir.absolutePath}", Toast.LENGTH_LONG).show()
+            toast("Imported $count file(s) to ${destDir.absolutePath}")
         } catch (e: Throwable) {
-            Toast.makeText(this, "Import failed: ${e.message}", Toast.LENGTH_LONG).show()
+            toast("Import failed: ${e.message}")
         }
     }
 
@@ -449,14 +494,14 @@ class SettingsActivity : AppCompatActivity() {
     private fun importModelArchive(archiveUri: Uri) {
         val destDir = File(Prefs.defaultModelDir(this))
         if (!destDir.exists() && !destDir.mkdirs()) {
-            Toast.makeText(this, "Cannot create ${destDir.absolutePath}", Toast.LENGTH_LONG).show()
+            toast("Cannot create ${destDir.absolutePath}")
             return
         }
         val pickBtn = findViewById<Button>(R.id.pickModelBtn)
         val archiveBtn = findViewById<Button>(R.id.pickArchiveBtn)
         pickBtn.isEnabled = false
         archiveBtn.isEnabled = false
-        Toast.makeText(this, "Extracting archive…", Toast.LENGTH_SHORT).show()
+        toast("Extracting archive…")
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 var count = 0
@@ -497,85 +542,46 @@ class SettingsActivity : AppCompatActivity() {
             archiveBtn.isEnabled = true
             result.onSuccess { (count, bytes) ->
                 if (count == 0) {
-                    Toast.makeText(this@SettingsActivity, "Archive is empty or is not a ZIP file", Toast.LENGTH_LONG).show()
+                    toast("Archive is empty or is not a ZIP file")
                 } else {
                     modelPathInput.setText(destDir.absolutePath)
-                    Toast.makeText(
-                        this@SettingsActivity,
-                        "Imported $count file(s), ${bytes / 1048576} MB -> ${destDir.absolutePath}",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    toast("Imported $count file(s), ${bytes / 1048576} MB -> ${destDir.absolutePath}")
                 }
             }.onFailure { e ->
-                Toast.makeText(this@SettingsActivity, "Import failed: ${e.message}", Toast.LENGTH_LONG).show()
+                toast("Import failed: ${e.message}")
             }
         }
     }
 
-    override fun onPause() {
-        // Persist the dialogue timeout, the stop-callback port, the volume
-        // level and the listening-mode ports immediately (like the source/
-        // server lists), so they are not lost when Settings is closed
-        // without Save.
-        persistEndDialogueTimeout()
-        persistStopCallbackPort()
-        persistVolumeLevel()
-        persistListenPorts()
-        super.onPause()
-    }
+    // ------------------------------------------------------------------
+    // Lifecycle
+    // ------------------------------------------------------------------
 
-    /** Persists the dialogue-timeout field if it holds a valid value. */
-    private fun persistEndDialogueTimeout() {
-        val v = endDialogueTimeoutInput.text.toString().trim().toIntOrNull() ?: return
-        if (v !in 0..Prefs.MAX_END_DIALOGUE_TIMEOUT_S) return
-        Prefs.setEndDialogueTimeoutS(this, v)
-        service?.applyEndDialogueTimeout(v)
-    }
-
-    /** Persists the stop-callback-port field if it holds a valid value. */
-    private fun persistStopCallbackPort() {
-        val v = stopPortInput.text.toString().trim().toIntOrNull() ?: return
-        if (v !in 1..65535) return
-        Prefs.setStopCallbackPort(this, v)
-        service?.applyStopCallbackPort(v)
-    }
-
-    /** Persists the volume-level field if it holds a valid value. */
-    private fun persistVolumeLevel() {
-        val v = volumeLevelInput.text.toString().trim().toDoubleOrNull() ?: return
-        if (v !in 0.05..1.0) return
-        Prefs.setVolumeLevel(this, v)
-        service?.applyVolumeLevel(v)
-    }
-
-    /** Persists the listening-mode ports if both hold valid values. */
-    private fun persistListenPorts() {
-        val audio = listenAudioPortInput.text.toString().trim().toIntOrNull() ?: return
-        val http = listenHttpPortInput.text.toString().trim().toIntOrNull() ?: return
-        if (audio !in 1..65535 || http !in 1..65535) return
-        Prefs.setListenAudioPort(this, audio)
-        Prefs.setListenHttpPort(this, http)
-        service?.applyListenPorts(audio, http)
-    }
-
-    /** Show only the settings sections that belong to the selected mode. */
+    /** Show only the settings sections that belong to the selected mode.
+     * Pending auto-saves are flushed first so edits made in the group that
+     * is about to be hidden are not lost. */
     private fun showModeSections(mode: Prefs.AppMode) {
+        flushAutoSave()
         relaySettingsGroup.visibility = if (mode == Prefs.AppMode.RELAY) View.VISIBLE else View.GONE
         listeningSettingsGroup.visibility = if (mode == Prefs.AppMode.LISTENING) View.VISIBLE else View.GONE
     }
 
-    private fun hasRecordAudioPermission(): Boolean =
-        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-
-    /** Persists the phone-mic toggle immediately and applies it to a bound service. */
-    private fun persistPhoneMic(enabled: Boolean) {
-        Prefs.setUsePhoneMic(this, enabled)
-        service?.applyPhoneMic(enabled)
+    override fun onPause() {
+        // Persist any pending field edits immediately, so nothing is lost
+        // when Settings is closed (there is no Save button).
+        flushAutoSave()
+        super.onPause()
     }
 
     override fun onDestroy() {
         if (bound) unbindService(conn)
         super.onDestroy()
     }
+
+    private fun hasRecordAudioPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
 }
+

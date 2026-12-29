@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:fillViewport="true">
@@ -18,23 +19,17 @@
             android:textSize="20sp"
             android:paddingBottom="8dp" />
 
-        <TextView
+        <net.sletov.gigaamvoicerelay.HelpLabel
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Operating mode"
-            android:textStyle="bold" />
+            app:labelBold="true"
+            app:labelText="Operating mode"
+            app:helpText="The app runs in exactly one mode at a time. Listening: the model is NOT used, the phone mic is streamed raw to TCP receivers, and POST /start (with an optional ?word=&lt;code word&gt;), /stop and /error on the HTTP port play the corresponding R2-D2 sounds. Relay: the model transcribes audio from sources and streams text to relay servers." />
 
         <Spinner
             android:id="@+id/modeSpinner"
             android:layout_width="match_parent"
             android:layout_height="wrap_content" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="The app runs in exactly one mode at a time. Listening: the model is NOT used, the phone mic is streamed raw to TCP receivers, POST /start, /stop and /error on the HTTP port play sounds. Relay: the model transcribes audio from sources and streams text to relay servers."
-            android:textSize="12sp"
-            android:paddingBottom="4dp" />
 
         <View
             android:layout_width="match_parent"
@@ -56,12 +51,13 @@
                 android:text="Relay mode — audio processing"
                 android:textStyle="bold" />
 
-            <TextView
+            <net.sletov.gigaamvoicerelay.HelpLabel
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Model directory (offline ONNX export)"
-                android:textStyle="bold"
-                android:paddingTop="4dp" />
+                android:layout_marginTop="4dp"
+                app:labelBold="true"
+                app:labelText="Model directory (offline ONNX export)"
+                app:helpText="@string/model_import_help" />
 
             <EditText
                 android:id="@+id/modelPathInput"
@@ -75,62 +71,28 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal">
+
                 <Button
                     android:id="@+id/pickModelBtn"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:text="Import folder" />
+
                 <Button
                     android:id="@+id/pickArchiveBtn"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
                     android:layout_marginStart="8dp"
+                    android:layout_weight="1"
                     android:text="Import archive" />
             </LinearLayout>
 
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal">
-                <Button
-                    android:id="@+id/resetModelPathBtn"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Default path" />
-                <Button
-                    android:id="@+id/saveBtn"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:layout_marginStart="8dp"
-                    android:text="Save" />
-            </LinearLayout>
-
             <Button
-                android:id="@+id/modelHelpBtn"
+                android:id="@+id/resetModelPathBtn"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/show_model_help" />
-
-            <ScrollView
-                android:id="@+id/modelHelpBox"
-                android:layout_width="match_parent"
-                android:layout_height="150dp"
-                android:layout_marginTop="4dp"
-                android:background="#22000000"
-                android:padding="8dp"
-                android:visibility="gone">
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/model_import_help"
-                    android:textIsSelectable="true"
-                    android:textSize="12sp" />
-            </ScrollView>
+                android:text="Default path" />
 
             <View
                 android:layout_width="match_parent"
@@ -139,11 +101,12 @@
                 android:layout_marginBottom="8dp"
                 android:background="#888888" />
 
-            <TextView
+            <net.sletov.gigaamvoicerelay.HelpLabel
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Speech segmentation"
-                android:textStyle="bold" />
+                app:labelBold="true"
+                app:labelText="Speech segmentation"
+                app:helpText="Close an utterance line after this much silence (default 800 ms, 0 = off)." />
 
             <EditText
                 android:id="@+id/silencePauseInput"
@@ -153,18 +116,12 @@
                 android:inputType="number"
                 android:singleLine="true" />
 
-            <TextView
+            <net.sletov.gigaamvoicerelay.HelpLabel
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Close an utterance line after this much silence (default 800, 0 = off)."
-                android:textSize="12sp"
-                android:paddingBottom="4dp" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="End dialogue timeout, s"
-                android:paddingTop="8dp" />
+                android:layout_marginTop="8dp"
+                app:labelText="End dialogue timeout, s"
+                app:helpText="If no new text is recognized within this time and the server has not sent POST /stop, the dialogue with the server is closed (default 60 s, 0 = off)." />
 
             <EditText
                 android:id="@+id/endDialogueTimeoutInput"
@@ -174,18 +131,12 @@
                 android:inputType="number"
                 android:singleLine="true" />
 
-            <TextView
+            <net.sletov.gigaamvoicerelay.HelpLabel
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="If no new text is recognized within this time and the server has not sent POST /stop, the dialogue with the server is closed (default 60, 0 = off)."
-                android:textSize="12sp"
-                android:paddingBottom="4dp" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Recognized audio volume level"
-                android:paddingTop="8dp" />
+                android:layout_marginTop="8dp"
+                app:labelText="Recognized audio volume level"
+                app:helpText="Playback volume of the R2-D2 signal sounds the app generates (code word / dialogue start, dialogue finished, error), in both relay and listening modes. Range 0.05-1.0, default 1.0." />
 
             <EditText
                 android:id="@+id/volumeLevelInput"
@@ -195,18 +146,12 @@
                 android:inputType="numberDecimal"
                 android:singleLine="true" />
 
-            <TextView
+            <net.sletov.gigaamvoicerelay.HelpLabel
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Playback volume of the sounds the app generates (dialogue finished / error signals and listening-mode tones), 0.05-1.0."
-                android:textSize="12sp"
-                android:paddingBottom="4dp" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Stop callback port"
-                android:paddingTop="8dp" />
+                android:layout_marginTop="8dp"
+                app:labelText="Stop callback port"
+                app:helpText="Port on which the app listens for POST /stop?id=... and POST /error from the relay server. The listener runs only while recognition is active, from Start until Stop (default 8080). Requests received here are additionally forwarded to the control port of the source feeding the dialogue, and POST /start?word=&lt;code word&gt; is sent to that control port when the dialogue begins, so the control host can play the code word's sound (see Audio sources below)." />
 
             <EditText
                 android:id="@+id/stopPortInput"
@@ -216,12 +161,36 @@
                 android:inputType="number"
                 android:singleLine="true" />
 
-            <TextView
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="8dp"
+                android:layout_marginBottom="8dp"
+                android:background="#888888" />
+
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Port on which the app listens for POST /stop?id=... and POST /error from the relay server. The listener runs only while recognition is active, from Start until Stop (default 8080). Requests received here are additionally forwarded to the control port of the source feeding the dialogue, and POST /start?word=&lt;code word&gt; is sent to that control port when the dialogue begins, so the control host can play the code word's sound (see sources below)."
-                android:textSize="12sp"
-                android:paddingBottom="4dp" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <CheckBox
+                    android:id="@+id/usePhoneMicCheck"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Listen to phone microphone" />
+
+                <ImageButton
+                    android:id="@+id/micHelpBtn"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/help"
+                    android:padding="6dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_help" />
+            </LinearLayout>
 
             <View
                 android:layout_width="match_parent"
@@ -230,85 +199,12 @@
                 android:layout_marginBottom="8dp"
                 android:background="#888888" />
 
-            <CheckBox
-                android:id="@+id/usePhoneMicCheck"
+            <net.sletov.gigaamvoicerelay.HelpLabel
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Listen to phone microphone" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="The phone itself becomes an audio source: speech is recognized from the built-in microphone, so no external mic-to-TCP software is needed on this phone. Works in addition to the TCP sources below; asks for the microphone permission when turned on."
-                android:textSize="12sp"
-                android:paddingBottom="4dp" />
-
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:layout_marginTop="8dp"
-                android:layout_marginBottom="8dp"
-                android:background="#888888" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Audio sources (TCP, raw PCM s16le mono 16kHz)"
-                android:textStyle="bold" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal">
-                <EditText
-                    android:id="@+id/sourceHostInput"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="2"
-                    android:hint="host"
-                    android:inputType="text"
-                    android:imeOptions="actionNext" />
-                <EditText
-                    android:id="@+id/sourcePortInput"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:layout_marginStart="8dp"
-                    android:hint="port"
-                    android:inputType="number"
-                    android:text="6000"
-                    android:imeOptions="actionNext" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal">
-                <EditText
-                    android:id="@+id/sourceControlHostInput"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="2"
-                    android:hint="control host (optional)"
-                    android:inputType="text"
-                    android:imeOptions="actionNext" />
-                <EditText
-                    android:id="@+id/sourceControlPortInput"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:layout_marginStart="8dp"
-                    android:hint="control port"
-                    android:inputType="number"
-                    android:imeOptions="actionDone" />
-            </LinearLayout>
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Control endpoint (optional): host:port for /start, /stop and /error requests. When set, POST /start?word=&lt;code word&gt; is sent to http://controlHost:controlPort/start when a dialogue fed by this source begins (the word parameter lets a listening-mode device play the word's deterministic R2-D2 sound), and POST /stop and /error received for that dialogue are forwarded to .../stop and .../error. The relay stays silent for such dialogues — the control host plays the sounds."
-                android:textSize="12sp"
-                android:paddingBottom="4dp" />
+                app:labelBold="true"
+                app:labelText="Audio sources (TCP, raw PCM s16le mono 16kHz)"
+                app:helpText="Each audio source is a TCP host pushing raw PCM (s16le mono 16 kHz) to the app; its audio is recognized and the text is relayed to the configured text servers. Add a source with the button below, tap an entry to edit it, or use the trash icon to remove it. A source may have an optional control endpoint for forwarding dialogue events — explained in the add/edit dialog." />
 
             <Button
                 android:id="@+id/addSourceBtn"
@@ -319,8 +215,8 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Configured sources — host:port for audio, host:port for /start, /stop and /error requests (tap to remove):"
-                android:paddingTop="4dp" />
+                android:paddingTop="4dp"
+                android:text="Configured sources — tap an entry to edit it, the trash icon removes it:" />
 
             <net.sletov.gigaamvoicerelay.WrapContentListView
                 android:id="@+id/settingsSourcesList"
@@ -335,58 +231,12 @@
                 android:layout_marginBottom="8dp"
                 android:background="#888888" />
 
-            <TextView
+            <net.sletov.gigaamvoicerelay.HelpLabel
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Text relay servers (code word -> dialogue)"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="When a code word is recognized, text is streamed to this server (POST /start, /text) until it sends POST /stop back. The app listens for POST /stop on the stop callback port above (while recognition is active). While a dialogue is active, saying a code word followed immediately by a stop word (only spaces/punctuation in between) ends the dialogue like POST /stop; that phrase is not sent to the server."
-                android:textSize="12sp"
-                android:paddingBottom="4dp" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal">
-                <EditText
-                    android:id="@+id/serverHostInput"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="2"
-                    android:hint="host"
-                    android:inputType="text"
-                    android:imeOptions="actionNext" />
-                <EditText
-                    android:id="@+id/serverPortInput"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:layout_marginStart="8dp"
-                    android:hint="port"
-                    android:inputType="number"
-                    android:text="80"
-                    android:imeOptions="actionNext" />
-            </LinearLayout>
-
-            <EditText
-                android:id="@+id/serverCodeWordsInput"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:hint="code words, comma separated (алло, гоможи)"
-                android:inputType="text"
-                android:imeOptions="actionNext" />
-
-            <EditText
-                android:id="@+id/serverStopWordsInput"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:hint="stop words, comma separated (отбой, стоп) — optional"
-                android:inputType="text"
-                android:imeOptions="actionDone" />
+                app:labelBold="true"
+                app:labelText="Text relay servers (code word -&gt; dialogue)"
+                app:helpText="When a code word is recognized, text is streamed to this server (POST /start, /text) until it sends POST /stop back. The app listens for POST /stop on the stop callback port above (while recognition is active). While a dialogue is active, saying a code word followed immediately by a stop word (only spaces/punctuation in between) ends the dialogue like POST /stop; that phrase is not sent to the server. Add a server with the button below, tap an entry to edit it, or use the trash icon to remove it." />
 
             <Button
                 android:id="@+id/addServerBtn"
@@ -397,8 +247,8 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Configured servers (tap to remove):"
-                android:paddingTop="4dp" />
+                android:paddingTop="4dp"
+                android:text="Configured servers — tap an entry to edit it, the trash icon removes it:" />
 
             <net.sletov.gigaamvoicerelay.WrapContentListView
                 android:id="@+id/settingsServersList"
@@ -415,24 +265,19 @@
             android:orientation="vertical"
             android:visibility="gone">
 
-            <TextView
+            <net.sletov.gigaamvoicerelay.HelpLabel
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Listening mode — mic streaming"
-                android:textStyle="bold" />
+                app:labelBold="true"
+                app:labelText="Listening mode — mic streaming"
+                app:helpText="The model is NOT used. The phone microphone is captured (16 kHz mono s16le) and streamed to every receiver that connects to the audio stream port below — a receiver connects itself (e.g. another phone running the app in relay mode with this host:port as its source). POST /start (with an optional ?word=&lt;code word&gt;), POST /stop and POST /error on the HTTP API port play the code-word / dialogue-start, dialogue-finished and error R2-D2 sounds." />
 
-            <TextView
+            <net.sletov.gigaamvoicerelay.HelpLabel
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="The model is NOT used. The phone microphone is captured (16 kHz mono s16le) and streamed to every receiver that connects to the audio stream port below — a receiver connects itself (e.g. another phone running the app in relay mode with this host:port as its source). POST /start, POST /stop and POST /error on the HTTP API port play the dialogue-start, dialogue-finished and error sounds."
-                android:textSize="12sp"
-                android:paddingBottom="4dp" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Audio stream port"
-                android:paddingTop="8dp" />
+                android:layout_marginTop="8dp"
+                app:labelText="Audio stream port"
+                app:helpText="Port on which the captured microphone audio is streamed to receivers (receivers connect themselves; default 6001)." />
 
             <EditText
                 android:id="@+id/listenAudioPortInput"
@@ -442,18 +287,12 @@
                 android:inputType="number"
                 android:singleLine="true" />
 
-            <TextView
+            <net.sletov.gigaamvoicerelay.HelpLabel
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Port on which the captured microphone audio is streamed to receivers (receivers connect themselves; default 6001)."
-                android:textSize="12sp"
-                android:paddingBottom="4dp" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="HTTP API port"
-                android:paddingTop="8dp" />
+                android:layout_marginTop="8dp"
+                app:labelText="HTTP API port"
+                app:helpText="Port on which the app listens for POST /start (plays the code-word sound when ?word=&lt;word&gt; is given, otherwise the dialogue-start sound), POST /stop (dialogue-finished sound) and POST /error (error sound); default 8081." />
 
             <EditText
                 android:id="@+id/listenHttpPortInput"
@@ -462,13 +301,6 @@
                 android:hint="8081"
                 android:inputType="number"
                 android:singleLine="true" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Port on which the app listens for POST /start (plays the dialogue-start sound), POST /stop (plays the dialogue-finished sound) and POST /error (plays the error sound); default 8081."
-                android:textSize="12sp"
-                android:paddingBottom="4dp" />
         </LinearLayout>
 
     </LinearLayout>

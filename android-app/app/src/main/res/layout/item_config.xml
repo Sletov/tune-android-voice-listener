@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One row of the configured-sources / configured-servers list: the entry
+     text (tap the row = edit) plus a trash icon (tap = remove). The row root
+     itself is clickable (set by the adapter): a ListView item click listener
+     does not fire for rows that contain a clickable child, so the edit click
+     is handled on the row. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="?attr/selectableItemBackground"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingTop="6dp"
+    android:paddingBottom="6dp">
+
+    <TextView
+        android:id="@+id/itemText"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:textSize="14sp" />
+
+    <ImageButton
+        android:id="@+id/itemDeleteBtn"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/delete_item"
+        android:padding="8dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_trash" />
+</LinearLayout>
