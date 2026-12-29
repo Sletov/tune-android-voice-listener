@@ -27,6 +27,7 @@ import java.net.Socket
  * (typically another phone running the app in relay mode), while a small HTTP
  * API on [httpPort] accepts control requests:
  *
+ *  - POST /start → play the "dialogue started" sound
  *  - POST /stop  → play the "dialogue finished" sound
  *  - POST /error → play the "error" sound
  *
@@ -254,6 +255,10 @@ class ListeningRelay(
                     remaining--
                 }
                 val body = when {
+                    method == "POST" && path == "/start" -> {
+                        playTone("start")
+                        "dialogue start sound played"
+                    }
                     method == "POST" && path == "/stop" -> {
                         playTone("stop")
                         "dialogue end sound played"
@@ -285,10 +290,11 @@ class ListeningRelay(
     /** Plays a short synthetic sound at [volumeLevel] (0..1). */
     fun playTone(kind: String) {
         val freqs = when (kind) {
-            "stop" -> doubleArrayOf(587.33, 440.0)   // descending fifth: "dialogue finished"
-            else -> doubleArrayOf(196.0, 146.83)     // low pair: "error"
+            "start" -> doubleArrayOf(440.0, 587.33)    // ascending fifth: "dialogue started"
+            "stop" -> doubleArrayOf(587.33, 440.0)     // descending fifth: "dialogue finished"
+            else -> doubleArrayOf(196.0, 146.83)       // low pair: "error"
         }
-        val noteMs = if (kind == "stop") 220 else 300
+        val noteMs = if (kind == "error") 300 else 220
         onLog("listening mode: playing $kind sound")
         thread(isDaemon = true, name = "listening-tone-$kind") {
             synchronized(toneLock) {

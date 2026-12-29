@@ -4,9 +4,12 @@ package net.sletov.gigaamvoicerelay
  * A TCP audio source (raw PCM s16le mono 16 kHz pushed by a remote host).
  *
  * Optionally a control endpoint ([controlHost]:[controlPort]) can be
- * configured: when set, the app forwards API requests received for the
- * dialogue this source feeds to `http://controlHost:controlPort/stop` and
- * `.../error` (POST), so the control host can react to dialogue events.
+ * configured: when set, the app forwards the dialogue events to
+ * `http://controlHost:controlPort/start`, `.../stop` and `.../error` (POST) —
+ * /start when a dialogue fed by this source begins, /stop and /error when the
+ * relay server ends it — so the control host can react to dialogue events.
+ * The relay also stays silent for such dialogues: the control host plays the
+ * sounds instead.
  */
 data class AudioSource(
     val host: String,

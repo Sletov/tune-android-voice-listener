@@ -64,17 +64,31 @@ import kotlin.math.sin
  *    three-step chirp run;
  *  - dialogue terminated due to an error (/start or /text failed): a
  *    descending wail.
+ *
+ * When the audio source feeding a dialogue has a control endpoint, the
+ * dialogue events (/start, /stop, /error) are forwarded to it and the relay
+ * stays silent for that dialogue (the control host plays the sounds instead);
+ * see [sourceHasControl] and [playSignalUnlessSourceControlled].
  */
 class TextRelay(
     private val onStatus: (String) -> Unit = {},
     /**
-     * Notified when an inbound API request (/stop, /error) must be forwarded
-     * to the source host that feeds the active dialogue. Arguments: the
-     * source key ("host:port") and the endpoint ("stop" or "error"). The
-     * callback owner (RecognitionService) maps the key to the source's
-     * configured control port and performs the POST. Null = no forwarding.
+     * Notified when a dialogue event must be forwarded to the source host that
+     * feeds the dialogue. Arguments: the source key ("host:port") and the
+     * endpoint ("start", "stop" or "error"). The callback owner
+     * (RecognitionService) maps the key to the source's configured control
+     * port and performs the POST. Null = no forwarding.
      */
     private val onSourceControl: ((String, String) -> Unit)? = null,
+    /**
+     * True when the audio source identified by [sourceKey] has a control
+     * endpoint (controlHost:controlPort) configured. When it does, the
+     * dialogue sounds are played by that control host (it receives the
+     * forwarded /start, /stop and /error), so the relay stays silent for this
+     * dialogue instead of double-playing them. Default: never (all sounds stay
+     * on the relay).
+     */
+    private val sourceHasControl: (String?) -> Boolean = { false },
 ) {
     /** Playback volume for the generated signals (0.05..1.0), changeable live. */
     @Volatile private var volumeLevel: Double = 1.0
@@ -91,8 +105,10 @@ class TextRelay(
     @Volatile private var activeDialogue: ActiveDialogue? = null
 
     /** [sourceKey] identifies the audio source ("host:port" or "mic") whose
-     *  recognized speech started this dialogue; used to forward inbound
-     *  /stop and /error API requests to the source's control port. */
+     *  recognized speech started this dialogue; used to forward the dialogue
+     *  events (/start on detection, inbound /stop and /error) to the source's
+     *  control port and to decide whether the dialogue sounds are played on
+     *  the relay or left to the control host (see sourceHasControl). */
     private data class ActiveDialogue(val server: TextServer, val dialogueId: String, val sourceKey: String? = null)
 
     // Idle-timeout for the active dialogue: if no new text arrives within
@@ -311,14 +327,14 @@ class TextRelay(
                         if (pendingStart === pending) pendingStart = null
                     }
                     if (dialogueId != null) {
-                        finishByStopWord(server, dialogueId, stop)
+                        finishByStopWord(server, dialogueId, stop, pending.sourceKey)
                     }
                     // on failure startDialogue() already played the error
                     // signal and the server has no dialogue to release
                 } else {
                     val active = activeDialogue
                     if (active != null && active.server === server) {
-                        finishByStopWord(server, active.dialogueId, stop)
+                        finishByStopWord(server, active.dialogueId, stop, active.sourceKey)
                     }
                     // else: no dialogue with this server — nothing to finish
                 }
@@ -331,11 +347,12 @@ class TextRelay(
         }
     }
 
-    /** Stop-word ending of a dialogue: local end + "finished" signal +
-     *  best-effort POST /stop to the server (shared by all stop-word paths). */
-    private fun finishByStopWord(server: TextServer, dialogueId: String, stop: String) {
+    /** Stop-word ending of a dialogue: local end + "finished" signal (or its
+     *  forwarding to the source's control host) + best-effort POST /stop to
+     *  the server (shared by all stop-word paths). */
+    private fun finishByStopWord(server: TextServer, dialogueId: String, stop: String, sourceKey: String?) {
         endDialogue("stop word '$stop' received after code word — dialogue with ${server.key()} finished (phrase not sent)")
-        playSignal(Signal.DIALOGUE_DONE)
+        playSignalUnlessSourceControlled(Signal.DIALOGUE_DONE, sourceKey)
         onStatus("stop word '$stop' received — dialogue with ${server.key()} finished (phrase not sent)")
         notifyServerStop(server, dialogueId, stop)
     }
@@ -471,7 +488,7 @@ class TextRelay(
                         m.server,
                         sourceKey,
                         scope.async {
-                            val dialogueId = startDialogue(m.server)
+                            val dialogueId = startDialogue(m.server, sourceKey)
                             if (dialogueId != null) {
                                 val dialogue = ActiveDialogue(m.server, dialogueId, sourceKey)
                                 synchronized(dialogueLock) {
@@ -506,7 +523,7 @@ class TextRelay(
                     streamDetected = false
                 }
                 endDialogue("stop word '$stop' received — dialogue with ${active.server.key()} finished (phrase not sent)")
-                playSignal(Signal.DIALOGUE_DONE)
+                playSignalUnlessSourceControlled(Signal.DIALOGUE_DONE, active.sourceKey)
                 onStatus("stop word '$stop' received — dialogue with ${active.server.key()} finished (phrase not sent)")
                 notifyServerStop(active.server, active.dialogueId, stop)
                 return StreamCheckResult.STOP_WORD_RECEIVED
@@ -515,7 +532,10 @@ class TextRelay(
         }
         if (match != null) {
             Log.i(TAG, "code word '${match.word}' detected (streaming) -> ${match.server.key()}")
-            playSignal(Signal.CODE_WORD) // requirement 7
+            // tell the source's control endpoint that a dialogue is starting
+            // (it plays the start sound there); the relay stays silent when the
+            // source has a control host (see playSignalUnlessSourceControlled)
+            playSignalUnlessSourceControlled(Signal.CODE_WORD, sourceKey) // requirement 7
             onStatus("code word '${match.word}' detected, starting dialogue with ${match.server.key()}")
             return StreamCheckResult.DIALOGUE_STARTED
         }
@@ -539,7 +559,7 @@ class TextRelay(
             if (stop != null) {
                 Log.i(TAG, "stop word '$stop' received after code word — dialogue with ${active.server.key()} finished")
                 endDialogue("stop word '$stop' received — dialogue with ${active.server.key()} finished (phrase not sent)")
-                playSignal(Signal.DIALOGUE_DONE)
+                playSignalUnlessSourceControlled(Signal.DIALOGUE_DONE, active.sourceKey)
                 notifyServerStop(active.server, active.dialogueId, stop)
                 return
             }
@@ -557,7 +577,7 @@ class TextRelay(
             }
             // The tail is the phrase's last chunk: mark the phrase end
             // (possibly with an empty body when everything was streamed).
-            sendText(active.server, active.dialogueId, tail, final = true)
+            sendText(active.server, active.dialogueId, tail, final = true, sourceKey = active.sourceKey)
             return
         }
         // Read (do not clear yet) the pending streaming /start: it is cleared
@@ -586,7 +606,7 @@ class TextRelay(
                 // the dialogue really started; a failed /start already played
                 // the error signal and the server has no dialogue to release
                 if (dialogueId != null) {
-                    playSignal(Signal.DIALOGUE_DONE)
+                    playSignalUnlessSourceControlled(Signal.DIALOGUE_DONE, pending.sourceKey)
                     notifyServerStop(pending.server, dialogueId, stop)
                 }
                 return
@@ -605,7 +625,7 @@ class TextRelay(
             if (dialogueId != null) {
                 // last chunk of the phrase -> phrase-end marker (may be an
                 // empty body when the whole line was already streamed)
-                sendText(pending.server, dialogueId, tail, final = true)
+                sendText(pending.server, dialogueId, tail, final = true, sourceKey = pending.sourceKey)
             }
             // on failure startDialogue() already played the error signal
             return
@@ -625,9 +645,12 @@ class TextRelay(
         }
         val match = findCodeWordMatch(line) ?: return
         Log.i(TAG, "code word '${match.word}' detected -> ${match.server.key()}")
-        playSignal(Signal.CODE_WORD) // requirement 7
+        // tell the source's control endpoint that a dialogue is starting (it
+        // plays the start sound there); the relay stays silent when the source
+        // has a control host (see playSignalUnlessSourceControlled)
+        playSignalUnlessSourceControlled(Signal.CODE_WORD, sourceKey) // requirement 7
         onStatus("code word '${match.word}' detected, starting dialogue with ${match.server.key()}")
-        val dialogueId = startDialogue(match.server) ?: return
+        val dialogueId = startDialogue(match.server, sourceKey) ?: return
         val dialogue = ActiveDialogue(match.server, dialogueId, sourceKey)
         synchronized(dialogueLock) {
             activeDialogue = dialogue
@@ -636,7 +659,7 @@ class TextRelay(
         Log.i(TAG, "dialogue ${dialogueId.take(8)}… started with ${match.server.key()}")
         onStatus("dialogue ${dialogueId.take(8)}… started with ${match.server.key()}")
         // requirement 2: send the line that contained the code word
-        if (tail.isNotEmpty()) sendText(match.server, dialogueId, tail, final = true)
+        if (tail.isNotEmpty()) sendText(match.server, dialogueId, tail, final = true, sourceKey = sourceKey)
     }
 
     private data class CodeWordMatch(val server: TextServer, val word: String)
@@ -687,9 +710,10 @@ class TextRelay(
      * POST /start with retries; on success registers the dialogue as active
      * (caller must hold no lock — registration happens here). Returns the
      * dialogueId, or null if the request failed after all attempts (in which
-     * case the error signal is played here).
+     * case the error signal is played here, unless the source feeding the
+     * dialogue has a control endpoint — see [sourceKey]).
      */
-    private suspend fun startDialogue(server: TextServer): String? {
+    private suspend fun startDialogue(server: TextServer, sourceKey: String?): String? {
         val dialogueId = postWithRetry {
             val body = httpPost(server, "/start", null) ?: return@postWithRetry null
             parseDialogueId(body)
@@ -697,7 +721,7 @@ class TextRelay(
         if (dialogueId == null) {
             Log.w(TAG, "dialogue with ${server.key()} not started: POST /start failed")
             onStatus("dialogue with ${server.key()} not started: POST /start failed")
-            playSignal(Signal.DIALOGUE_ERROR)
+            playSignalUnlessSourceControlled(Signal.DIALOGUE_ERROR, sourceKey)
         }
         return dialogueId
     }
@@ -705,15 +729,16 @@ class TextRelay(
     /** POSTs a text chunk to /text?id={dialogueId}. The server accumulates
      *  the chunks of a phrase; [final] marks the end of the phrase
      *  (?final=1) — the server then matches the accumulated text against
-     *  its code-phrase mapping (even with an empty body). */
-    private suspend fun sendText(server: TextServer, dialogueId: String, text: String, final: Boolean = false) {
+     *  its code-phrase mapping (even with an empty body). [sourceKey] is the
+     *  audio source feeding the dialogue (for sound suppression). */
+    private suspend fun sendText(server: TextServer, dialogueId: String, text: String, final: Boolean = false, sourceKey: String? = null) {
         val path = "/text?id=$dialogueId" + if (final) "&final=1" else ""
         val ok = postWithRetry {
             httpPost(server, path, text) != null
         } == true
         if (!ok) {
             endDialogue("POST /text failed after retries — dialogue with ${server.key()} terminated")
-            playSignal(Signal.DIALOGUE_ERROR)
+            playSignalUnlessSourceControlled(Signal.DIALOGUE_ERROR, sourceKey)
         }
     }
 
@@ -806,8 +831,9 @@ class TextRelay(
             return
         }
         endDialogue("server sent POST /stop — dialogue with ${active.server.key()} finished")
-        playSignal(Signal.DIALOGUE_DONE)
-        forwardSourceControl(active.sourceKey, "stop")
+        // plays the "finished" sound on the relay, or forwards /stop to the
+        // source's control host when it has one (the control host plays it)
+        playSignalUnlessSourceControlled(Signal.DIALOGUE_DONE, active.sourceKey)
     }
 
     /** Inbound POST /error: forwarded to the source host that feeds the
@@ -911,6 +937,32 @@ class TextRelay(
         val vibratoHz: Double = 0.0,
         val vibratoRateHz: Double = 30.0,
     )
+
+    /**
+     * Plays [signal] on the relay unless the audio source feeding the dialogue
+     * has a control endpoint. When the source has one, the corresponding event
+     * (/start, /stop, /error) is forwarded to its control host, which plays
+     * the sound there — so the relay stays silent for this dialogue instead of
+     * double-playing it. [sourceKey] identifies the source of the dialogue the
+     * signal belongs to.
+     */
+    private fun playSignalUnlessSourceControlled(signal: Signal, sourceKey: String?) {
+        val key = sourceKey
+        if (key != null && runCatching { sourceHasControl(key) }.getOrDefault(false)) {
+            Log.d(TAG, "signal $signal not played on relay: source $key has a control host — forwarding /${signalEndpoint(signal)} instead")
+            forwardSourceControl(key, signalEndpoint(signal))
+            return
+        }
+        playSignal(signal)
+    }
+
+    /** The source-control endpoint corresponding to a dialogue signal:
+     *  CODE_WORD -> "start", DIALOGUE_DONE -> "stop", DIALOGUE_ERROR -> "error". */
+    private fun signalEndpoint(signal: Signal): String = when (signal) {
+        Signal.CODE_WORD -> "start"
+        Signal.DIALOGUE_DONE -> "stop"
+        Signal.DIALOGUE_ERROR -> "error"
+    }
 
     /**
      * Plays a short R2-D2 style signal on the media stream: a sequence of

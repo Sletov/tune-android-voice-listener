@@ -138,7 +138,11 @@ class RecognitionService : Service() {
         refreshSourceControlPorts()
         textRelay = TextRelay(
             onStatus = { msg -> emit("system", msg, true) },
-            onSourceControl = { sourceKey, endpoint -> notifySourceControl(sourceKey, endpoint) }
+            onSourceControl = { sourceKey, endpoint -> notifySourceControl(sourceKey, endpoint) },
+            // a source with a control endpoint gets the dialogue events
+            // forwarded (/start, /stop, /error) and plays the sounds itself,
+            // so the relay stays silent for its dialogues
+            sourceHasControl = { sourceKey -> sourceKey != null && sourceControlPorts.containsKey(sourceKey) }
         )
         textRelay.setServers(Prefs.getTextServers(this))
         textRelay.setEndDialogueTimeout(endDialogueTimeoutS)
@@ -347,8 +351,8 @@ class RecognitionService : Service() {
     }
 
     /**
-     * Forwards an API request (POST /stop or /error) to the control endpoint
-     * configured for the audio source that feeds the active dialogue (relay
+     * Forwards a dialogue event (POST /start, /stop or /error) to the control
+     * endpoint configured for the audio source that feeds the dialogue (relay
      * mode). Best effort: up to 3 attempts with a short delay; failures are
      * reported to the UI but never crash the service.
      */

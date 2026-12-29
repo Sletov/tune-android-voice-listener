@@ -32,7 +32,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="The app runs in exactly one mode at a time. Listening: the model is NOT used, the phone mic is streamed raw to TCP receivers, POST /stop and /error on the HTTP port play sounds. Relay: the model transcribes audio from sources and streams text to relay servers."
+            android:text="The app runs in exactly one mode at a time. Listening: the model is NOT used, the phone mic is streamed raw to TCP receivers, POST /start, /stop and /error on the HTTP port play sounds. Relay: the model transcribes audio from sources and streams text to relay servers."
             android:textSize="12sp"
             android:paddingBottom="4dp" />
 
@@ -219,7 +219,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Port on which the app listens for POST /stop?id=... and POST /error from the relay server. The listener runs only while recognition is active, from Start until Stop (default 8080). /stop and /error are additionally forwarded to the control port of the source feeding the dialogue (see sources below)."
+                android:text="Port on which the app listens for POST /stop?id=... and POST /error from the relay server. The listener runs only while recognition is active, from Start until Stop (default 8080). Requests received here are additionally forwarded to the control port of the source feeding the dialogue, and POST /start is sent to that control port when the dialogue begins (see sources below)."
                 android:textSize="12sp"
                 android:paddingBottom="4dp" />
 
@@ -306,7 +306,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Control endpoint (optional): host:port for /stop and /error requests. When set, POST /stop and POST /error received for the dialogue fed by this source are forwarded to http://controlHost:controlPort/stop and .../error."
+                android:text="Control endpoint (optional): host:port for /start, /stop and /error requests. When set, POST /start is sent to http://controlHost:controlPort/start when a dialogue fed by this source begins, and POST /stop and /error received for that dialogue are forwarded to .../stop and .../error. The relay stays silent for such dialogues — the control host plays the sounds."
                 android:textSize="12sp"
                 android:paddingBottom="4dp" />
 
@@ -319,7 +319,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Configured sources — host:port for audio, host:port for /stop and /error requests (tap to remove):"
+                android:text="Configured sources — host:port for audio, host:port for /start, /stop and /error requests (tap to remove):"
                 android:paddingTop="4dp" />
 
             <net.sletov.gigaamvoicerelay.WrapContentListView
@@ -424,7 +424,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="The model is NOT used. The phone microphone is captured (16 kHz mono s16le) and streamed to every receiver that connects to the audio stream port below — a receiver connects itself (e.g. another phone running the app in relay mode with this host:port as its source). POST /stop and POST /error on the HTTP API port play the dialogue-finished and error sounds."
+                android:text="The model is NOT used. The phone microphone is captured (16 kHz mono s16le) and streamed to every receiver that connects to the audio stream port below — a receiver connects itself (e.g. another phone running the app in relay mode with this host:port as its source). POST /start, POST /stop and POST /error on the HTTP API port play the dialogue-start, dialogue-finished and error sounds."
                 android:textSize="12sp"
                 android:paddingBottom="4dp" />
 
@@ -466,7 +466,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Port on which the app listens for POST /stop (plays the dialogue-finished sound) and POST /error (plays the error sound); default 8081."
+                android:text="Port on which the app listens for POST /start (plays the dialogue-start sound), POST /stop (plays the dialogue-finished sound) and POST /error (plays the error sound); default 8081."
                 android:textSize="12sp"
                 android:paddingBottom="4dp" />
         </LinearLayout>
