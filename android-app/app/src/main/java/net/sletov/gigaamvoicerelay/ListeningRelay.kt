@@ -1,13 +1,9 @@
 package net.sletov.gigaamvoicerelay
 
-import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
-import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.util.Log
-import kotlin.concurrent.thread
-import kotlin.math.sin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -20,6 +16,7 @@ import java.io.InputStreamReader
 import java.io.PrintStream
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.URLDecoder
 
 /**
  * Listening mode: the phone's own microphone is captured and streamed raw —
@@ -27,7 +24,10 @@ import java.net.Socket
  * (typically another phone running the app in relay mode), while a small HTTP
  * API on [httpPort] accepts control requests:
  *
- *  - POST /start → play the "dialogue started" sound
+ *  - POST /start → play the "dialogue started" sound; with an optional
+ *    URL-encoded `?word=<code word>` query parameter, play that word's
+ *    deterministic R2-D2 sound instead (same algorithm as the relay —
+ *    [R2d2Sounds] — so the same word sounds the same in both modes)
  *  - POST /stop  → play the "dialogue finished" sound
  *  - POST /error → play the "error" sound
  *
@@ -239,6 +239,7 @@ class ListeningRelay(
                 val method = parts.getOrNull(0).orEmpty()
                 val target = parts.getOrNull(1).orEmpty()
                 val path = target.substringBefore('?')
+                val params = parseQuery(target.substringAfter('?', ""))
                 var contentLength = 0
                 while (true) {
                     val line = reader.readLine() ?: break
@@ -256,15 +257,27 @@ class ListeningRelay(
                 }
                 val body = when {
                     method == "POST" && path == "/start" -> {
-                        playTone("start")
-                        "dialogue start sound played"
+                        val word = params["word"]
+                        onLog("listening mode: playing start sound${if (!word.isNullOrBlank()) " for code word '$word'" else ""}")
+                        if (!word.isNullOrBlank()) {
+                            // the relay forwarded the detected code word: play
+                            // its deterministic R2-D2 sound (same algorithm as
+                            // the relay uses — R2d2Sounds)
+                            R2d2Sounds.playWord(word, volumeLevel, "start", toneLock)
+                            "code-word start sound played (word '$word')"
+                        } else {
+                            R2d2Sounds.play(R2d2Sounds.START, volumeLevel, "start", toneLock)
+                            "dialogue start sound played"
+                        }
                     }
                     method == "POST" && path == "/stop" -> {
-                        playTone("stop")
+                        onLog("listening mode: playing dialogue-finished sound")
+                        R2d2Sounds.play(R2d2Sounds.DONE, volumeLevel, "stop", toneLock)
                         "dialogue end sound played"
                     }
                     method == "POST" && path == "/error" -> {
-                        playTone("error")
+                        onLog("listening mode: playing error sound")
+                        R2d2Sounds.play(R2d2Sounds.ERROR, volumeLevel, "error", toneLock)
                         "error sound played"
                     }
                     else -> null
@@ -287,60 +300,24 @@ class ListeningRelay(
         }
     }
 
-    /** Plays a short synthetic sound at [volumeLevel] (0..1). */
-    fun playTone(kind: String) {
-        val freqs = when (kind) {
-            "start" -> doubleArrayOf(440.0, 587.33)    // ascending fifth: "dialogue started"
-            "stop" -> doubleArrayOf(587.33, 440.0)     // descending fifth: "dialogue finished"
-            else -> doubleArrayOf(196.0, 146.83)       // low pair: "error"
-        }
-        val noteMs = if (kind == "error") 300 else 220
-        onLog("listening mode: playing $kind sound")
-        thread(isDaemon = true, name = "listening-tone-$kind") {
-            synchronized(toneLock) {
-                var track: AudioTrack? = null
-                try {
-                    val rate = 16000
-                    val noteSamples = rate * noteMs / 1000
-                    val totalSamples = noteSamples * freqs.size
-                    track = AudioTrack.Builder()
-                        .setAudioAttributes(
-                            AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_MEDIA)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                .build()
-                        )
-                        .setAudioFormat(
-                            AudioFormat.Builder()
-                                .setSampleRate(rate)
-                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                                .build()
-                        )
-                        .setBufferSizeInBytes(totalSamples * 2)
-                        .setTransferMode(AudioTrack.MODE_STATIC)
-                        .build()
-                    val ramp = noteSamples / 8
-                    val amp = (32767 * volumeLevel.coerceIn(0.05, 1.0)).toInt()
-                    val pcm = ShortArray(totalSamples)
-                    var pos = 0
-                    for (f in freqs) {
-                        for (i in 0 until noteSamples) {
-                            var v = sin(2.0 * Math.PI * f * i / rate)
-                            if (i < ramp) v *= i.toDouble() / ramp
-                            else if (i > noteSamples - ramp) v *= (noteSamples - i).toDouble() / ramp
-                            pcm[pos++] = (v * amp).toInt().toShort()
-                        }
-                    }
-                    track.write(pcm, 0, pcm.size)
-                    track.play()
-                    Thread.sleep(noteMs.toLong() * freqs.size + 200)
-                } catch (_: Throwable) {
-                } finally {
-                    try { track?.release() } catch (_: Throwable) {}
-                }
+    /**
+     * Parses a URL query string ("a=1&b=2") into a map of URL-decoded
+     * keys/values; malformed pairs are skipped.
+     */
+    private fun parseQuery(query: String): Map<String, String> {
+        if (query.isEmpty()) return emptyMap()
+        val out = mutableMapOf<String, String>()
+        for (pair in query.split('&')) {
+            if (pair.isEmpty()) continue
+            val k = pair.substringBefore('=')
+            val v = pair.substringAfter('=', "")
+            try {
+                out[URLDecoder.decode(k, "UTF-8")] = URLDecoder.decode(v, "UTF-8")
+            } catch (_: Throwable) {
+                // undecodable pair: skip it
             }
         }
+        return out
     }
 
     private fun shortArrayToBytes(buf: ShortArray, count: Int): ByteArray {

@@ -219,7 +219,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Port on which the app listens for POST /stop?id=... and POST /error from the relay server. The listener runs only while recognition is active, from Start until Stop (default 8080). Requests received here are additionally forwarded to the control port of the source feeding the dialogue, and POST /start is sent to that control port when the dialogue begins (see sources below)."
+                android:text="Port on which the app listens for POST /stop?id=... and POST /error from the relay server. The listener runs only while recognition is active, from Start until Stop (default 8080). Requests received here are additionally forwarded to the control port of the source feeding the dialogue, and POST /start?word=&lt;code word&gt; is sent to that control port when the dialogue begins, so the control host can play the code word's sound (see sources below)."
                 android:textSize="12sp"
                 android:paddingBottom="4dp" />
 
@@ -306,7 +306,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Control endpoint (optional): host:port for /start, /stop and /error requests. When set, POST /start is sent to http://controlHost:controlPort/start when a dialogue fed by this source begins, and POST /stop and /error received for that dialogue are forwarded to .../stop and .../error. The relay stays silent for such dialogues — the control host plays the sounds."
+                android:text="Control endpoint (optional): host:port for /start, /stop and /error requests. When set, POST /start?word=&lt;code word&gt; is sent to http://controlHost:controlPort/start when a dialogue fed by this source begins (the word parameter lets a listening-mode device play the word's deterministic R2-D2 sound), and POST /stop and /error received for that dialogue are forwarded to .../stop and .../error. The relay stays silent for such dialogues — the control host plays the sounds."
                 android:textSize="12sp"
                 android:paddingBottom="4dp" />
 

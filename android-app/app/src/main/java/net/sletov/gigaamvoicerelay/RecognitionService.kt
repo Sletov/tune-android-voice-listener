@@ -25,6 +25,7 @@ import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URL
+import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.sqrt
 
@@ -138,7 +139,7 @@ class RecognitionService : Service() {
         refreshSourceControlPorts()
         textRelay = TextRelay(
             onStatus = { msg -> emit("system", msg, true) },
-            onSourceControl = { sourceKey, endpoint -> notifySourceControl(sourceKey, endpoint) },
+            onSourceControl = { sourceKey, endpoint, codeWord -> notifySourceControl(sourceKey, endpoint, codeWord) },
             // a source with a control endpoint gets the dialogue events
             // forwarded (/start, /stop, /error) and plays the sounds itself,
             // so the relay stays silent for its dialogues
@@ -234,6 +235,9 @@ class RecognitionService : Service() {
             return
         }
         running = true
+        // compute the deterministic R2-D2 code-word sounds up front (they are
+        // ready the moment a code word is detected)
+        textRelay.warmupCodeWordSounds()
         for (s in sources) startSource(s)
         if (usePhoneMic) startMicSource()
         // listen for the servers' POST /stop callbacks while recognizing
@@ -312,6 +316,8 @@ class RecognitionService : Service() {
     /** Apply new text-relay servers (code words) immediately. */
     fun applyTextServers(servers: List<TextServer>) {
         textRelay.setServers(servers)
+        // precompute the R2-D2 sounds of the new/changed code words
+        textRelay.warmupCodeWordSounds()
     }
 
     /** Apply a new dialogue idle timeout (seconds, 0 = off) immediately. */
@@ -353,16 +359,24 @@ class RecognitionService : Service() {
     /**
      * Forwards a dialogue event (POST /start, /stop or /error) to the control
      * endpoint configured for the audio source that feeds the dialogue (relay
-     * mode). Best effort: up to 3 attempts with a short delay; failures are
-     * reported to the UI but never crash the service.
+     * mode). For /start the detected code word is appended as a URL-encoded
+     * `?word=...` query parameter, so the control host (a listening-mode
+     * device) can play the word's deterministic R2-D2 sound. Best effort: up
+     * to 3 attempts with a short delay; failures are reported to the UI but
+     * never crash the service.
      */
-    private fun notifySourceControl(sourceKey: String, endpoint: String) {
+    private fun notifySourceControl(sourceKey: String, endpoint: String, codeWord: String? = null) {
         val (ctrlHost, ctrlPort) = sourceControlPorts[sourceKey] ?: run {
             Log.i(TAG, "source $sourceKey has no control endpoint — /$endpoint not forwarded")
             return
         }
         scope.launch {
-            val url = URL("http://$ctrlHost:$ctrlPort/$endpoint")
+            val wordParam = if (endpoint == "start" && !codeWord.isNullOrBlank()) {
+                "?word=" + URLEncoder.encode(codeWord, "UTF-8")
+            } else {
+                ""
+            }
+            val url = URL("http://$ctrlHost:$ctrlPort/$endpoint$wordParam")
             var ok = false
             // NOTE: a plain for-loop, not repeat{} — inside the non-inline
             // launch{} a `return@repeat` would only continue the lambda and
@@ -376,7 +390,8 @@ class RecognitionService : Service() {
                         conn.readTimeout = 5000
                         val code = conn.responseCode
                         ok = code in 200..299
-                        DiagLog.log("POST /$endpoint -> $ctrlHost:$ctrlPort => HTTP $code")
+                        val wordNote = if (wordParam.isEmpty()) "" else " $wordParam"
+                        DiagLog.log("POST /$endpoint$wordNote -> $ctrlHost:$ctrlPort => HTTP $code")
                     } finally {
                         conn.disconnect()
                     }

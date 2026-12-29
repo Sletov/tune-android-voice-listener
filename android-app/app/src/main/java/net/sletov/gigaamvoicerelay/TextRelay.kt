@@ -1,9 +1,5 @@
 package net.sletov.gigaamvoicerelay
 
-import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioManager
-import android.media.AudioTrack
 import android.util.Log
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
@@ -22,8 +18,8 @@ import java.net.HttpURLConnection
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.sin
 
 /**
  * Streams recognized text to configured relay servers.
@@ -58,8 +54,13 @@ import kotlin.math.sin
  * Every request is retried: on error up to 2 additional attempts with a 50 ms
  * delay; if all attempts fail, the dialogue with that server is terminated.
  *
- * Audio signals (R2-D2 style frequency warbles):
- *  - code word detected: a pair of rising "boop-boop" warbles;
+ * Audio signals (R2-D2 style frequency warbles, shared engine [R2d2Sounds]
+ * with listening mode — the same event sounds the same in both modes):
+ *  - code word detected: a deterministic sound computed from the detected
+ *    code word itself (algorithm in [R2d2Sounds]: word -> hash -> PRNG ->
+ *    blip sequence; no per-word sound is hardcoded anywhere). The specs of
+ *    all configured code words are precomputed when the relay starts
+ *    ([warmupCodeWordSounds]);
  *  - dialogue finished (server's POST /stop or a stop word): a rising
  *    three-step chirp run;
  *  - dialogue terminated due to an error (/start or /text failed): a
@@ -74,12 +75,14 @@ class TextRelay(
     private val onStatus: (String) -> Unit = {},
     /**
      * Notified when a dialogue event must be forwarded to the source host that
-     * feeds the dialogue. Arguments: the source key ("host:port") and the
-     * endpoint ("start", "stop" or "error"). The callback owner
-     * (RecognitionService) maps the key to the source's configured control
-     * port and performs the POST. Null = no forwarding.
+     * feeds the dialogue. Arguments: the source key ("host:port"), the
+     * endpoint ("start", "stop" or "error") and — for "start" only — the
+     * detected code word (null otherwise), so the control host can play the
+     * word's sound (the listening device receives it as /start?word=...). The
+     * callback owner (RecognitionService) maps the key to the source's
+     * configured control port and performs the POST. Null = no forwarding.
      */
-    private val onSourceControl: ((String, String) -> Unit)? = null,
+    private val onSourceControl: ((String, String, String?) -> Unit)? = null,
     /**
      * True when the audio source identified by [sourceKey] has a control
      * endpoint (controlHost:controlPort) configured. When it does, the
@@ -535,7 +538,7 @@ class TextRelay(
             // tell the source's control endpoint that a dialogue is starting
             // (it plays the start sound there); the relay stays silent when the
             // source has a control host (see playSignalUnlessSourceControlled)
-            playSignalUnlessSourceControlled(Signal.CODE_WORD, sourceKey) // requirement 7
+            playSignalUnlessSourceControlled(Signal.CODE_WORD, sourceKey, match.word) // requirement 7
             onStatus("code word '${match.word}' detected, starting dialogue with ${match.server.key()}")
             return StreamCheckResult.DIALOGUE_STARTED
         }
@@ -648,7 +651,7 @@ class TextRelay(
         // tell the source's control endpoint that a dialogue is starting (it
         // plays the start sound there); the relay stays silent when the source
         // has a control host (see playSignalUnlessSourceControlled)
-        playSignalUnlessSourceControlled(Signal.CODE_WORD, sourceKey) // requirement 7
+        playSignalUnlessSourceControlled(Signal.CODE_WORD, sourceKey, match.word) // requirement 7
         onStatus("code word '${match.word}' detected, starting dialogue with ${match.server.key()}")
         val dialogueId = startDialogue(match.server, sourceKey) ?: return
         val dialogue = ActiveDialogue(match.server, dialogueId, sourceKey)
@@ -847,11 +850,11 @@ class TextRelay(
         forwardSourceControl(active.sourceKey, "error")
     }
 
-    private fun forwardSourceControl(sourceKey: String?, endpoint: String) {
+    private fun forwardSourceControl(sourceKey: String?, endpoint: String, codeWord: String? = null) {
         val cb = onSourceControl ?: return
         val key = sourceKey ?: return
         try {
-            cb(key, endpoint)
+            cb(key, endpoint, codeWord)
         } catch (e: Throwable) {
             Log.w(TAG, "source-control forward failed ($key $endpoint): ${e.message}")
         }
@@ -928,15 +931,38 @@ class TextRelay(
         DIALOGUE_ERROR
     }
 
-    /** One glide segment of an R2-D2 style signal: a pitch sweep with vibrato. */
-    private data class Blip(
-        val startHz: Double,
-        val endHz: Double,
-        val ms: Int,
-        /** Vibrato depth in Hz (0 = pure glide). */
-        val vibratoHz: Double = 0.0,
-        val vibratoRateHz: Double = 30.0,
-    )
+    /**
+     * Deterministic code-word sound specs, keyed by the normalized word.
+     * Precomputed for all configured code words when the relay starts
+     * ([warmupCodeWordSounds]); computed on demand for any other word. The
+     * algorithm lives in [R2d2Sounds] and is shared with listening mode, so
+     * the same word sounds the same everywhere.
+     */
+    private val soundSpecs = ConcurrentHashMap<String, R2d2Sounds.Spec>()
+
+    /**
+     * Precomputes the R2-D2 sound specs of all configured code words — called
+     * when the relay starts (and whenever the server list changes), so the
+     * sound of a code word is ready the moment it is detected. The specs are
+     * pure deterministic computations (word -> hash -> PRNG -> blips), so
+     * warming up only caches them and validates the words.
+     */
+    fun warmupCodeWordSounds() {
+        val words = servers.flatMap { it.codeWords }.distinct()
+        for (w in words) codeWordSpec(w)
+        Log.i(TAG, "code-word sounds warmed up: ${words.size} word(s)")
+        DiagLog.vlog("code-word sounds warmed up: ${words.size} word(s)")
+    }
+
+    /** The (cached) sound spec of [word]; computed with the shared algorithm. */
+    private fun codeWordSpec(word: String): R2d2Sounds.Spec =
+        soundSpecs.getOrPut(R2d2Sounds.normalize(word)) {
+            val s = R2d2Sounds.spec(word)
+            val desc = "code-word sound: '$word' -> ${s.blips.size} blips, gap ${s.gapMs}ms"
+            Log.i(TAG, desc)
+            DiagLog.vlog(desc)
+            s
+        }
 
     /**
      * Plays [signal] on the relay unless the audio source feeding the dialogue
@@ -946,14 +972,14 @@ class TextRelay(
      * double-playing it. [sourceKey] identifies the source of the dialogue the
      * signal belongs to.
      */
-    private fun playSignalUnlessSourceControlled(signal: Signal, sourceKey: String?) {
+    private fun playSignalUnlessSourceControlled(signal: Signal, sourceKey: String?, codeWord: String? = null) {
         val key = sourceKey
         if (key != null && runCatching { sourceHasControl(key) }.getOrDefault(false)) {
             Log.d(TAG, "signal $signal not played on relay: source $key has a control host — forwarding /${signalEndpoint(signal)} instead")
-            forwardSourceControl(key, signalEndpoint(signal))
+            forwardSourceControl(key, signalEndpoint(signal), codeWord)
             return
         }
-        playSignal(signal)
+        playSignal(signal, codeWord)
     }
 
     /** The source-control endpoint corresponding to a dialogue signal:
@@ -965,102 +991,28 @@ class TextRelay(
     }
 
     /**
-     * Plays a short R2-D2 style signal on the media stream: a sequence of
-     * frequency-swept warbles (pitch glides with vibrato and a touch of the
-     * second harmonic for a robotic timbre), each with a fast fade in/out and
-     * a short silence gap between them. Runs on a daemon thread; failures are
-     * logged but never thrown (best-effort).
+     * Plays a short R2-D2 style signal on the media stream via the shared
+     * engine [R2d2Sounds] (the same synthesis listening mode uses, so the
+     * sounds are identical in both modes): CODE_WORD uses the deterministic
+     * spec of the detected code word (generic pair when no word is known),
+     * DIALOGUE_DONE / DIALOGUE_ERROR use the generic sequences. Runs on a
+     * daemon thread; failures are logged but never thrown (best-effort).
      */
-    private fun playSignal(signal: Signal) {
-        val blips = when (signal) {
-            // attention: two quick rising warbles ("boop-boop!")
-            Signal.CODE_WORD -> listOf(
-                Blip(700.0, 2100.0, 90, vibratoHz = 120.0),
-                Blip(900.0, 2500.0, 120, vibratoHz = 150.0),
-            )
-            // success: a rising three-step chirp run
-            Signal.DIALOGUE_DONE -> listOf(
-                Blip(800.0, 1500.0, 75, vibratoHz = 90.0),
-                Blip(1100.0, 2000.0, 75, vibratoHz = 110.0),
-                Blip(1500.0, 2800.0, 130, vibratoHz = 140.0),
-            )
-            // error: a descending wail
-            Signal.DIALOGUE_ERROR -> listOf(
-                Blip(1700.0, 500.0, 190, vibratoHz = 200.0),
-                Blip(950.0, 240.0, 280, vibratoHz = 160.0),
-            )
+    private fun playSignal(signal: Signal, codeWord: String? = null) {
+        val spec = when {
+            signal == Signal.CODE_WORD && !codeWord.isNullOrBlank() -> codeWordSpec(codeWord)
+            signal == Signal.CODE_WORD -> R2d2Sounds.START
+            signal == Signal.DIALOGUE_DONE -> R2d2Sounds.DONE
+            else -> R2d2Sounds.ERROR
         }
-        Log.i(TAG, "beep: starting ($signal)")
-        thread(name = "gigaam-beep", isDaemon = true) {
-            try {
-                val rate = 16000
-                val gapMs = 20 // silence between blips
-                val gapSamples = rate * gapMs / 1000
-                val blipSamples = blips.map { rate * it.ms / 1000 }
-                val totalSamples =
-                    blipSamples.sum() + gapSamples * (blips.size - 1).coerceAtLeast(0)
-                val buf = ByteArray(totalSamples * 2)
-                var pos = 0
-                for ((idx, blip) in blips.withIndex()) {
-                    val samples = blipSamples[idx]
-                    val fade = (samples / 8).coerceAtLeast(1)
-                    var phase = 0.0 // accumulated phase -> smooth glide, no clicks
-                    for (i in 0 until samples) {
-                        val prog = i.toDouble() / samples
-                        val t = i.toDouble() / rate
-                        val base = blip.startHz + (blip.endHz - blip.startHz) * prog
-                        val f = if (blip.vibratoHz > 0) {
-                            base + blip.vibratoHz *
-                                sin(2.0 * Math.PI * blip.vibratoRateHz * t)
-                        } else base
-                        phase += 2.0 * Math.PI * f / rate
-                        // fade in/out to avoid clicks
-                        val env = when {
-                            i < fade -> i.toDouble() / fade
-                            i > samples - fade -> (samples - i).toDouble() / fade
-                            else -> 1.0
-                        }
-                        // fundamental + a touch of octave: robotic R2-D2 timbre
-                        val v = (sin(phase) + 0.3 * sin(2.0 * phase)) / 1.3 *
-                            env * 0.45 * volumeLevel * 32767
-                        val vi = v.toInt().coerceIn(-32768, 32767)
-                        buf[2 * (pos + i)] = (vi and 0xFF).toByte()
-                        buf[2 * (pos + i) + 1] = ((vi shr 8) and 0xFF).toByte()
-                    }
-                    pos += samples
-                    if (idx < blips.size - 1) pos += gapSamples // gap stays silent (zeros)
-                }
-                val minBuf = AudioTrack.getMinBufferSize(
-                    rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
-                )
-                val track = AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setSampleRate(rate)
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .build()
-                    )
-                    .setBufferSizeInBytes(maxOf(minBuf, buf.size))
-                    .setTransferMode(AudioTrack.MODE_STATIC)
-                    .build()
-                track.write(buf, 0, buf.size)
-                track.play()
-                val totalMs = blips.sumOf { it.ms } + gapMs * (blips.size - 1)
-                Log.i(TAG, "beep: played ($signal) ${totalMs}ms @ ${rate}Hz")
-                Thread.sleep(totalMs.toLong() + 150)
-                track.release()
-            } catch (e: Throwable) {
-                // signal is best-effort
-                Log.w(TAG, "beep failed: ${e.message}")
-            }
+        val label = if (signal == Signal.CODE_WORD && !codeWord.isNullOrBlank()) {
+            "CODE_WORD('$codeWord')"
+        } else {
+            signal.name
         }
+        Log.i(TAG, "beep: starting ($label)")
+        DiagLog.vlog("beep: starting ($label)")
+        R2d2Sounds.play(spec, volumeLevel, label)
     }
 
     companion object {
