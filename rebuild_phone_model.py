@@ -5,10 +5,12 @@
   1. Удаляет старые артефакты модели (model-for-phone/, zip, рабочий каталог).
   2. Проверяет наличие репозитория GigaAM (рядом с проектом); при отсутствии
      клонирует его с https://github.com/salute-developers/GigaAM.
-  3. Доустанавливает недостающие Python-пакеты (torch, onnx, onnxruntime, gigaam).
+  3. Доустанавливает недостающие Python-пакеты (torch, onnx, gigaam).
   4. Экспортирует модель в ONNX fp32 (android-app/export_mobile_onnx.py). Веса
      модели при первом запуске скачиваются gigaam в ~/.cache/gigaam.
-  5. Квантует step-модель в int8 (android-app/quantize_step_onnx.py).
+  5. Квантует step-модель в int8 (android-app/quantize_step_onnx.py). Для onnxruntime
+     нет колёс под Python > 3.14, поэтому шаг квантования при необходимости
+     выполняется изолированно через uv (Python 3.12 + onnxruntime 1.32).
   6. Собирает model-for-phone/ — 8 файлов, которые читает приложение
      (step-модель — int8-версия).
   7. Упаковывает gigaam-<модель>-phone-model.zip.
@@ -69,11 +71,7 @@ def ensure_deps(repo: Path) -> None:
     import importlib
 
     missing = []
-    for mod, pkg in (
-        ("torch", "torch"),
-        ("onnx", "onnx"),
-        ("onnxruntime", "onnxruntime"),
-    ):
+    for mod, pkg in (("torch", "torch"), ("onnx", "onnx")):
         try:
             importlib.import_module(mod)
         except ImportError:
@@ -123,15 +121,46 @@ def export(model: str, future_ctx_ms: int, work: Path, env: dict) -> None:
     )
 
 
-def quantize(work: Path, prefix: str, env: dict) -> Path:
+def quantize_cmd(quantize_python: Optional[str]) -> list:
+    """Команда запуска квантования.
+
+    onnxruntime не имеет колёс под Python > 3.14, поэтому если в текущем
+    окружении его нет, шаг выполняется изолированно через uv
+    (Python 3.12 + onnx + onnxruntime 1.32 — та версия, на которой
+    собиралась модель для телефона).
+    """
+    script = ROOT / "android-app" / "quantize_step_onnx.py"
+    if quantize_python:
+        return [quantize_python, str(script)]
+    try:
+        import onnxruntime  # noqa: F401
+        return [sys.executable, str(script)]
+    except ImportError:
+        pass
+    if shutil.which("uv"):
+        print(
+            "onnxruntime недоступен в текущем окружении — квантование через "
+            "uv (Python 3.12, onnxruntime 1.32)",
+            flush=True,
+        )
+        return [
+            "uv", "run", "--no-project",
+            "--python", "3.12",
+            "--with", "onnx", "--with", "onnxruntime==1.32.0",
+            "python", str(script),
+        ]
+    raise SystemExit(
+        "Для квантования нужен onnxruntime, но его нет в текущем окружении и "
+        "uv не найден. Установите Python <= 3.14 с onnxruntime или uv, либо "
+        "укажите интерпретатор через --quantize-python."
+    )
+
+
+def quantize(work: Path, prefix: str, env: dict, quantize_python: Optional[str]) -> Path:
     step_int8 = work / "step_int8.onnx"
     run(
-        [
-            sys.executable,
-            ROOT / "android-app" / "quantize_step_onnx.py",
-            "--in", str(work / f"{prefix}_stream_step.onnx"),
-            "--out", str(step_int8),
-        ],
+        quantize_cmd(quantize_python)
+        + ["--in", str(work / f"{prefix}_stream_step.onnx"), "--out", str(step_int8)],
         env=env,
     )
     return step_int8
@@ -188,6 +217,11 @@ def main() -> None:
         "--skip-clean", action="store_true",
         help="не удалять старые артефакты перед сборкой",
     )
+    ap.add_argument(
+        "--quantize-python", default=None,
+        help="интерпретатор для шага квантования (по умолчанию: текущий, "
+             "если есть onnxruntime, иначе uv + Python 3.12)",
+    )
     args = ap.parse_args()
 
     work = Path(args.work_dir) if args.work_dir else ROOT / "build" / "model-export"
@@ -208,7 +242,7 @@ def main() -> None:
     print(f"Префикс файлов модели: {prefix}", flush=True)
 
     print("=== 2/4. Квантование step-модели в int8 ===", flush=True)
-    step_int8 = quantize(work, prefix, env)
+    step_int8 = quantize(work, prefix, env, args.quantize_python)
 
     print("=== 3/4. Сборка model-for-phone ===", flush=True)
     out = assemble(work, prefix, step_int8)
