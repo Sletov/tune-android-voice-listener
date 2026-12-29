@@ -1,0 +1,33 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# --- IDE ---
+.idea/
+*.iml
+
+# --- Android / Gradle (артефакты сборки и машинно-зависимые файлы) ---
+.gradle/
+.kotlin/
+build/
+local.properties
+captures/
+*.keystore
+*.jks
+
+# --- Бинарные модели и архивы (генерируются скриптами export_mobile_onnx.py /
+#     quantize_step_onnx.py; в репозиторий не помещаются из-за размера) ---
+*.onnx
+*.npy
+*.zip
+
+# --- Аудио-тесты (example.wav подтягивается с CDN в test_client.py) ---
+*.wav
+
+# --- Логи ---
+*.log
+
+# --- Локальный конфиг инструментов агента (зависит от машины) ---
+opencode.jsonc

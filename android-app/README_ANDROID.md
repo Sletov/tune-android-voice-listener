@@ -1,0 +1,101 @@
+# GigaAM Voice (Android 10+ offline port)
+
+Offline Android port of `voice_server.py`: connects to one or more TCP audio sources (raw PCM **s16le, mono, 16 kHz**, no headers — same format as this repo) and transcribes on-device using a GigaAM streaming ONNX model (no mic recording).
+
+## What it does
+- **Not a microphone app.** It listens to configured TCP sources (`host:port`), like `voice_server.py --connect host:port`.
+- Supports **multiple sources at once**. Each source is read in its own coroutine; recognized text is tagged with `[host:port]`.
+- **Offline** inference via `onnxruntime-android` (CPU). Model files are stored on the device.
+- **Text relay by code words**: as soon as a configured code word appears in the recognized speech, the app opens a dialogue with the remote server (`POST /start`) and streams the transcript to it (`POST /text`) until that server ends the dialogue with `POST /stop` back to the app. See [Text relay servers](#text-relay-servers-code-word--dialogue) below.
+
+## Build
+1. Open `android-app/` in Android Studio (Giraffe+), JDK 17, Android SDK 34.
+2. Build APK: `Build > Build APK(s)`. For CLI builds, generate the wrapper once (`gradle wrapper`) and run `gradlew assembleDebug`.
+
+Min SDK 29 (Android 10) / target SDK 31, compileSdk 34.
+
+## Export the model (one-time, on a PC)
+The app needs the **streaming ONNX** export (frontend + step graphs) plus the mel filterbank. From this repo, with the GigaAM env available:
+
+```powershell
+# from android-gigaam-voice-transfer/android-app
+python export_mobile_onnx.py --model v4_rnnt --out model --future-context-ms 160
+```
+
+This produces (in `android-app/model/`): `mel_config.json`, `mel_filterbank.json`, `*.streaming.json`, `*_stream_frontend.onnx`, `*_stream_step.onnx`, `*_decoder.onnx`, `*_joint.onnx`, tokenizer `.model`, etc.
+
+The app reads exactly these 8 files from the model directory (prefix `v4_rnnt_dynamic` for `v4_rnnt` with default dynamic context):
+
+```
+mel_config.json
+mel_filterbank.json
+v4_rnnt_dynamic.streaming.json
+v4_rnnt_dynamic_stream_frontend.onnx
+v4_rnnt_dynamic_stream_step.onnx
+v4_rnnt_dynamic_e2e_decoder.onnx
+v4_rnnt_dynamic_e2e_joint.onnx
+v4_rnnt_dynamic_e2e_tokenizer.model
+```
+
+Everything else the export creates (`*_encoder.onnx`, `*_raw_*.onnx`, `*.yaml`, `mel_filterbank.npy`) is not needed on the phone. A ready-to-copy archive `gigaam-v4_rnnt-phone-model.zip` (~540 MB) with these 8 files is in the repo root.
+
+> Note: the export uses the GigaAM package (sibling `../GigaAM` is auto-detected via `PYTHONPATH`, or set it manually). The export must be done on a machine with torch+gigaam installed; inference on the phone is ONNX-only. With torch ≥ 2.16 (TorchScript removed) the export automatically skips the unused `advance` graph.
+
+## Install model on the phone
+Copy the exported `model/` contents anywhere readable by the app (e.g. app's private external dir, no permission needed):
+
+```
+/sdcard/Android/data/net.sletov.gigaamvoice/files/model/
+```
+
+(via `adb push model /sdcard/Android/data/net.sletov.gigaamvoice/files/` or any file manager.)
+
+Alternatively, in **Settings**:
+- tap **Import archive** and pick a ZIP file (e.g. `gigaam-v4_rnnt-phone-model.zip`) — it is extracted into the app's own model directory;
+- tap **Import folder** and pick the exported model directory using the system file picker: the files are copied into the app's own model directory (no storage permission needed).
+
+You can also type any readable absolute path into **Model directory** and tap **Save**.
+
+## Use
+1. Launch the app and open **Settings**. An in-app **Import model instructions** panel (Russian) explains the export/import steps; it can be collapsed with the button above it.
+2. Set **Model directory** (type a path), tap **Import folder** to copy a folder via the file picker, or tap **Default path**.
+3. Add one or more audio sources (`host`, `port`, default 6000) — the source list is persisted immediately when you add or remove entries (tap a list entry to remove it). Optionally adjust **Speech segmentation → Silence pause, ms** — the pause (default 800, `0` disables) after which a recognition line is closed; it applies immediately, even while listening. Optionally configure **Text relay servers** (host, port, code words, stop words), **End dialogue timeout, s** and **Stop callback port** — the timeout and port values are persisted as soon as you leave the screen, even without pressing Save; see below. **Save** stores the model path, sources and pause, and closes the screen.
+4. Tap **Start** on the main screen. The service connects to each configured source. Recognized text appears immediately in the **Recognized text** area and is accumulated in the **Transcription** log, tagged by `[host:port]`; the latest line is also shown in the notification. Reconnects automatically on drops. **Clear** resets the displayed text.
+
+Settings are saved in the app (SharedPreferences) and can be changed while running; saving restarts recognition with the new sources/model.
+
+## Text relay servers (code word → dialogue)
+
+In **Settings → Text relay servers** you can configure any number of remote servers that receive the recognized transcript:
+
+- fields: **host**, **port** (default 80), **code words** and optional **stop words** (each comma separated). One server may have many code/stop words; adding the same `host:port` again merges the new words into the existing entry. Tap a list entry to remove it. The list is persisted immediately and applies to a running service without restart.
+
+### Protocol
+
+When a code word appears in the recognized text (case-insensitive substring match):
+
+1. `POST http://<host>:<port>/start` — no body. The request is sent **immediately** as soon as the code word appears in the streaming recognition of the current utterance — the app does not wait for the utterance to be finalized. The response must contain the dialogue id: either a bare UUID string or JSON `{"dialogueId": "..."}`. The app remembers it.
+2. When the utterance that contained the code word is finalized (silence pause), its full text is sent as `POST http://<host>:<port>/text?id={dialogueId}` with the raw text as the body (`Content-Type: text/plain; charset=utf-8`).
+3. Every following finalized line is sent the same way (`POST /text?id={dialogueId}`) **to the same server**.
+4. The dialogue ends when the server sends `POST /stop?id={dialogueId}` back to the app. The app listens for that callback on the **stop callback port** of the phone (Settings → *Stop callback port*, default **8080**; `http://<phone-ip>:<port>/stop?id={dialogueId}`). The listener runs only while recognition is active (from Start until Stop); the server side must be able to reach the phone on the local network.
+5. While a dialogue is active, no other code word triggers a new dialogue — all text simply continues to the active server.
+6. **Stop words**: while a dialogue is active, saying one of the server's code words followed **immediately** by one of the server's stop words ends the dialogue locally, with exactly the same behavior as the server's `POST /stop` (the dialogue is interrupted, the "dialogue finished" signal plays). The pattern is checked as the speech is recognized, so the dialogue is interrupted right away — without waiting for the utterance to be finalized. Only spaces and punctuation may stand between the code word and the stop word — any other word in between invalidates the match (e.g. «железяка отбой» stops the dialogue, «железяка включи свет и отбой» does not). The phrase that contained the received stop word is **not** sent to the server. The app also notifies the server about the interruption: `POST /stop?id={dialogueId}` is sent to the server's host:port (best effort, with retries), so the server side can release the dialogue — the relay server should accept `POST /stop` on its port. Said without an active dialogue, a code word simply starts a new dialogue as usual.
+
+### Reliability
+
+- Each request is attempted up to **3 times** (1 + 2 retries) with a **50 ms** delay between attempts. If `POST /start` never succeeds, the dialogue is not started. If a `POST /text` fails all attempts, the dialogue is terminated.
+- Audio signals (R2-D2 style frequency warbles): a pair of rising "boop-boop" warbles when a code word is detected; a rising three-step chirp run when the dialogue finishes (via the server's `POST /stop` or a stop word); a descending wail when the dialogue is terminated due to a failed request (`/start` or `/text`).
+- **End dialogue timeout** (Settings → *End dialogue timeout, s*; default 60, `0` = off): if no new text is recognized within this window and the server has not sent `POST /stop`, the dialogue is closed locally (silently, without a signal). The window restarts on every new line streamed to the server, so an active conversation is not cut off. The value is persisted as soon as you leave the Settings screen (even without pressing Save).
+- Stopping recognition (Stop button / service stop) also closes an open dialogue.
+
+### Notes
+
+- Relay traffic is plain **HTTP** (the manifest sets `android:usesCleartextTraffic="true"`); prefer servers on the local network or put TLS in front of the server if needed.
+- The app must reach the server (`host:port`) outbound, and the server must reach the phone on the configured stop-callback port (default 8080) for `/stop` callbacks. Wi-Fi AP isolation can block the second direction.
+- Only one dialogue is active at a time; other code words are ignored while it runs (except the stop-word pattern, which ends the dialogue).
+
+## Notes / limitations
+- This is a direct port of the streaming/segmentation logic (silence RMS + VAD-by-text heuristic; the silence pause defaults to 800 ms and is configurable in **Settings** → "Silence pause, ms", where 0 disables line closing) but the RNNT greedy decoder in Kotlin is a compact implementation aligned with GigaAM's ONNX streaming graphs; verify on your device/model variant.
+- `v4_rnnt` is ~large (hundreds of MB of weights). On-device CPU inference may be slow on low-end phones; prefer a mid/high-end device. Quantized (int8) export can be added if needed.
+- The model runs fully offline. Network is used only for the TCP audio source connections and the text relay servers you configure.
+- ONNX inputs/outputs are bound positionally in the exact order of GigaAM's Python runtime (`_build_inputs` / `_run`). If you export a different GigaAM model variant whose graph signature differs, check logcat and adapt `runStep` / `runOrdered` in `GigaamOnnxRecognizer.kt`.

@@ -1,0 +1,13 @@
+{
+  "sample_rate": 16000,
+  "n_mels": 64,
+  "n_fft": 320,
+  "win_length": 320,
+  "hop_length": 160,
+  "center": false,
+  "f_min": 0.0,
+  "f_max": 8000.0,
+  "mel_scale": "htk",
+  "model_prefix": "v4_rnnt_dynamic",
+  "future_context_ms": 160
+}

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GigaAM Voice</string>
+    <string name="show_model_help">Инструкция по импорту модели</string>
+    <string name="hide_model_help">Скрыть инструкцию</string>
+    <string name="model_import_help">Как импортировать модель (один раз):\n\n1. На ПК в каталоге android-app выполнить:\n   python export_mobile_onnx.py --model v4_rnnt --out model --future-context-ms 160\n   (нужны Python, torch и gigaam).\n   Готовую папку можно упаковать в ZIP-архив (gigaam-v4_rnnt-phone-model.zip).\n\n2. Перенести модель на телефон (кабелем / файловым менеджером) и импортировать:\n   • «Import archive» — выбрать ZIP-архив, файлы распакупятся в каталог приложения;\n   • «Import folder» — выбрать папку с файлами:\n     mel_config.json, mel_filterbank.json, *.streaming.json,\n     *_stream_frontend.onnx, *_stream_step.onnx,\n     *_e2e_decoder.onnx, *_e2e_joint.onnx, *_e2e_tokenizer.model.\n   Разрешение на хранилище не нужно.\n   Либо вписать путь к папке в «Model directory» и нажать Save.\n\n3. Путь по умолчанию:\n   /sdcard/Android/data/net.sletov.gigaamvoice/files/model\n\n4. Вернуться на главный экран и нажать Start — распознанный текст появится в «Recognized text».</string>
+</resources>

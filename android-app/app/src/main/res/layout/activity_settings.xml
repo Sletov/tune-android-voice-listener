@@ -1,0 +1,302 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Settings"
+            android:textStyle="bold"
+            android:textSize="20sp"
+            android:paddingBottom="8dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Model directory (offline ONNX export)"
+            android:textStyle="bold" />
+
+        <EditText
+            android:id="@+id/modelPathInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="/sdcard/.../files/model"
+            android:inputType="textUri"
+            android:singleLine="true" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <Button
+                android:id="@+id/pickModelBtn"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Import folder" />
+            <Button
+                android:id="@+id/pickArchiveBtn"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="8dp"
+                android:text="Import archive" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <Button
+                android:id="@+id/resetModelPathBtn"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Default path" />
+            <Button
+                android:id="@+id/saveBtn"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="8dp"
+                android:text="Save" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/modelHelpBtn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/show_model_help" />
+
+        <ScrollView
+            android:id="@+id/modelHelpBox"
+            android:layout_width="match_parent"
+            android:layout_height="150dp"
+            android:layout_marginTop="4dp"
+            android:background="#22000000"
+            android:padding="8dp"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/model_import_help"
+                android:textIsSelectable="true"
+                android:textSize="12sp" />
+        </ScrollView>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="8dp"
+            android:background="#888888" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Speech segmentation"
+            android:textStyle="bold" />
+
+        <EditText
+            android:id="@+id/silencePauseInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Silence pause, ms"
+            android:inputType="number"
+            android:singleLine="true" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Close an utterance line after this much silence (default 800, 0 = off)."
+            android:textSize="12sp"
+            android:paddingBottom="4dp" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="8dp"
+            android:background="#888888" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Audio sources (TCP, raw PCM s16le mono 16kHz)"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <EditText
+                android:id="@+id/sourceHostInput"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="2"
+                android:hint="host"
+                android:inputType="text"
+                android:imeOptions="actionNext" />
+            <EditText
+                android:id="@+id/sourcePortInput"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="8dp"
+                android:hint="port"
+                android:inputType="number"
+                android:text="6000"
+                android:imeOptions="actionDone" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/addSourceBtn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Add source" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Configured sources (tap to remove):"
+            android:paddingTop="4dp" />
+
+        <ListView
+            android:id="@+id/settingsSourcesList"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="120dp"
+            android:dividerHeight="1dp" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="8dp"
+            android:background="#888888" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Text relay servers (code word -> dialogue)"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="When a code word is recognized, text is streamed to this server (POST /start, /text) until it sends POST /stop back. The app listens for POST /stop on the stop callback port below (while recognition is active). While a dialogue is active, saying a code word followed immediately by a stop word (only spaces/punctuation in between) ends the dialogue like POST /stop; that phrase is not sent to the server."
+            android:textSize="12sp"
+            android:paddingBottom="4dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <EditText
+                android:id="@+id/serverHostInput"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="2"
+                android:hint="host"
+                android:inputType="text"
+                android:imeOptions="actionNext" />
+            <EditText
+                android:id="@+id/serverPortInput"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="8dp"
+                android:hint="port"
+                android:inputType="number"
+                android:text="80"
+                android:imeOptions="actionNext" />
+        </LinearLayout>
+
+        <EditText
+            android:id="@+id/serverCodeWordsInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="code words, comma separated (алло, гоможи)"
+            android:inputType="text"
+            android:imeOptions="actionNext" />
+
+        <EditText
+            android:id="@+id/serverStopWordsInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="stop words, comma separated (отбой, стоп) — optional"
+            android:inputType="text"
+            android:imeOptions="actionDone" />
+
+        <Button
+            android:id="@+id/addServerBtn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Add server" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Configured servers (tap to remove):"
+            android:paddingTop="4dp" />
+
+        <ListView
+            android:id="@+id/settingsServersList"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="80dp"
+            android:dividerHeight="1dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="End dialogue timeout, s"
+            android:paddingTop="8dp" />
+
+        <EditText
+            android:id="@+id/endDialogueTimeoutInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="seconds (0 = off)"
+            android:inputType="number"
+            android:singleLine="true" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="If no new text is recognized within this time and the server has not sent POST /stop, the dialogue with the server is closed (default 60, 0 = off)."
+            android:textSize="12sp"
+            android:paddingBottom="4dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Stop callback port"
+            android:paddingTop="8dp" />
+
+        <EditText
+            android:id="@+id/stopPortInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="8080"
+            android:inputType="number"
+            android:singleLine="true" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Port on which the app listens for POST /stop?id=... from the relay server. The listener runs only while recognition is active, from Start until Stop (default 8080)."
+            android:textSize="12sp"
+            android:paddingBottom="4dp" />
+
+    </LinearLayout>
+</ScrollView>

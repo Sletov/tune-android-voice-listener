@@ -1,0 +1,1056 @@
+package net.sletov.gigaamvoice
+
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTrack
+import android.util.Log
+import kotlin.concurrent.thread
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.sin
+
+/**
+ * Streams recognized text to configured relay servers.
+ *
+ * Protocol per server (host:port from Settings):
+ *  - when a configured code word appears in the streaming recognition of the
+ *    current utterance, POST /start (no body) is sent immediately ->
+ *    response contains dialogueId (UUID);
+ *  - while the dialogue is active, recognized words are streamed to the
+ *    server via POST /text?id={id} as soon as they are complete (see
+ *    onStreamDelta), without waiting for the utterance to be finalized;
+ *    each chunk includes its trailing space so the server can accumulate
+ *    the phrase with word separation; a word right after a code word is
+ *    held back for one word so that the [code word][stop word] pattern
+ *    can still suppress the whole phrase;
+ *  - the finalized line then carries only the not-yet-streamed tail
+ *    (processLine): the stop-word check runs on it as a fallback, and any
+ *    remaining text (incl. the last word and punctuation) is sent with the
+ *    phrase-end marker (?final=1 — even when the tail is empty, so the
+ *    server always evaluates the accumulated phrase);
+ *  - the dialogue ends when the server calls back POST /stop?id={id}
+ *    (the app listens for that request on the configured stop-callback port,
+ *    default 8080, while recognition is running);
+ *  - while a dialogue is active, other code words are ignored, except for the
+ *    stop-word pattern: a code word of the active dialogue followed
+ *    immediately (only spaces/punctuation in between, no other words) by one
+ *    of the server's stop words ends the dialogue locally, exactly like
+ *    POST /stop, and the phrase containing the stop word is not sent; the
+ *    server is additionally notified with POST /stop?id={dialogueId}
+ *    (best effort, so it can release the dialogue).
+ *
+ * Every request is retried: on error up to 2 additional attempts with a 50 ms
+ * delay; if all attempts fail, the dialogue with that server is terminated.
+ *
+ * Audio signals (R2-D2 style frequency warbles):
+ *  - code word detected: a pair of rising "boop-boop" warbles;
+ *  - dialogue finished (server's POST /stop or a stop word): a rising
+ *    three-step chirp run;
+ *  - dialogue terminated due to an error (/start or /text failed): a
+ *    descending wail.
+ */
+class TextRelay(
+    private val onStatus: (String) -> Unit = {},
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile private var servers: List<TextServer> = emptyList()
+
+    /** Currently active dialogue, if any. Only one at a time (no other code words fire). */
+    @Volatile private var activeDialogue: ActiveDialogue? = null
+
+    private data class ActiveDialogue(val server: TextServer, val dialogueId: String)
+
+    // Idle-timeout for the active dialogue: if no new text arrives within
+    // endDialogueTimeoutMs (and the server does not send POST /stop), the
+    // dialogue is terminated locally. 0 = disabled. Guarded by dialogueLock.
+    @Volatile private var endDialogueTimeoutMs: Long = Prefs.DEFAULT_END_DIALOGUE_TIMEOUT_S * 1000L
+    private val dialogueLock = Any()
+    private var dialogueTimeoutJob: Job? = null
+
+    // Sequential queue so lines are relayed to the server in recognition order.
+    private val lineQueue = Channel<RelayItem>(Channel.UNLIMITED)
+    private var consumerJob: Job? = null
+
+    /** Queue entry: a finalized line (with the number of leading chars already
+     *  streamed word-by-word) or a batch of streaming words. */
+    private sealed class RelayItem {
+        class Line(val text: String, val sent: Int) : RelayItem()
+        class Words(val text: String) : RelayItem()
+    }
+
+    // /start fired immediately when a code word was recognized in the streaming
+    // text (see checkStream). The finalized line that contained the code word
+    // is relayed once this start completes. Guarded by startLock.
+    private class PendingStart(val server: TextServer, val result: Deferred<String?>)
+    private val startLock = Any()
+    @Volatile private var pendingStart: PendingStart? = null
+
+    // True once checkStream() fired a /start for the current utterance;
+    // cleared by processLine() so the finalized line of the same utterance is
+    // not detected (and /start not retried) a second time. Guarded by startLock.
+    @Volatile private var streamDetected = false
+
+    // Inbound POST /stop listener: port is configurable and the listener is
+    // started when recognition starts (Start button) and stopped when it stops.
+    @Volatile private var stopCallbackPort: Int = Prefs.DEFAULT_STOP_CALLBACK_PORT
+    @Volatile private var stopServer: StopCallbackServer? = null
+    private val stopServerRunning = AtomicBoolean(false)
+
+    fun setServers(list: List<TextServer>) {
+        servers = list.toList()
+    }
+
+    /** Apply a new idle timeout (seconds, 0 = disabled) immediately. */
+    fun setEndDialogueTimeout(seconds: Int) {
+        val ms = seconds.toLong() * 1000L
+        synchronized(dialogueLock) {
+            endDialogueTimeoutMs = ms
+            // re-arm so a change takes effect for the dialogue that is running
+            activeDialogue?.let { armDialogueTimeoutLocked(it) }
+        }
+    }
+
+    /** Start relaying finalized lines and streamed words (the /stop listener
+     *  is started separately). */
+    fun start() {
+        if (consumerJob == null) {
+            consumerJob = scope.launch {
+                for (item in lineQueue) {
+                    try {
+                        when (item) {
+                            is RelayItem.Line -> processLine(item.text, item.sent)
+                            is RelayItem.Words -> processStreamWords(item.text)
+                        }
+                    } catch (e: Throwable) {
+                        Log.e(TAG, "relay error", e)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Start listening for POST /stop callbacks on the configured port. */
+    fun startStopServer() {
+        if (!stopServerRunning.compareAndSet(false, true)) return
+        val port = stopCallbackPort
+        val server = StopCallbackServer(port) { dialogueId -> handleStopCallback(dialogueId) }
+        stopServer = server
+        thread(name = "gigaam-stop-server", isDaemon = true) {
+            try {
+                server.start()
+                Log.i(TAG, "stop callback server listening on port $port")
+            } catch (e: Throwable) {
+                Log.e(TAG, "stop callback server failed", e)
+                onStatus("stop callback server failed: ${e.message}")
+                stopServerRunning.set(false)
+                stopServer = null
+            }
+        }
+    }
+
+    /** Stop listening for POST /stop callbacks. */
+    fun stopStopServer() {
+        if (stopServerRunning.compareAndSet(true, false)) {
+            stopServer?.stop()
+            stopServer = null
+        }
+    }
+
+    /** Apply a new stop-callback port; restarts the listener if it is running. */
+    fun setStopCallbackPort(port: Int) {
+        val old = stopCallbackPort
+        stopCallbackPort = port
+        if (old != port && stopServerRunning.get()) {
+            stopStopServer()
+            startStopServer()
+        }
+    }
+
+    fun shutdown() {
+        consumerJob?.cancel()
+        consumerJob = null
+        lineQueue.close()
+        synchronized(dialogueLock) {
+            dialogueTimeoutJob?.cancel()
+            dialogueTimeoutJob = null
+        }
+        synchronized(startLock) {
+            pendingStart = null
+            streamDetected = false
+        }
+        stopStopServer()
+        scope.coroutineContext[Job]?.cancel()
+    }
+
+    /** Called with every finalized transcript line. [streamedChars] is how
+     *  many leading characters of the trimmed [line] were already streamed
+     *  word-by-word via [onStreamDelta] (0 when nothing was streamed; the
+     *  caller maps raw-utterance coordinates onto the trimmed line): only
+     *  the remaining tail is sent to the server, so no word is delivered
+     *  twice. The tail always carries the phrase-end marker (final=1) so
+     *  the server can evaluate the accumulated phrase — even when the whole
+     *  line was already streamed (empty tail). */
+    fun onText(line: String, streamedChars: Int = 0) {
+        val text = line.trim()
+        if (text.isEmpty()) return
+        val sent = streamedChars.coerceIn(0, text.length)
+        if (sent >= text.length) {
+            // Everything was already streamed word-by-word; still send the
+            // phrase-end marker (empty body) so the server evaluates the
+            // accumulated phrase.
+            lineQueue.trySend(RelayItem.Line("", text.length))
+            return
+        }
+        lineQueue.trySend(RelayItem.Line(text, sent))
+    }
+
+    /** Called with each batch of newly recognized complete words of the
+     *  current utterance (text up to and including the last space). The batch
+     *  is relayed to the active dialogue immediately, without waiting for the
+     *  utterance to be finalized. The caller (RecognitionService.readLoop)
+     *  is responsible for the [code word][stop word] hold-back: it must not
+     *  include a code word whose following word has not been resolved yet, so
+     *  a phrase with a stop word is never sent. */
+    fun onStreamDelta(delta: String) {
+        if (delta.isEmpty()) return
+        lineQueue.trySend(RelayItem.Words(delta))
+    }
+
+    // ---- helpers for the per-source streaming hold-back in the read loop ----
+
+    /** True if [word] contains a configured code word. The read loop uses this
+     *  to decide whether a newly completed word must be held back for one word
+     *  (so a following stop word can still suppress the phrase). */
+    fun containsCodeWord(word: String): Boolean = findCodeWordMatch(word) != null
+
+    /** Server whose code word [word] contains, or null. Used to scope the
+     *  hold-back to the code word of the dialogue that is starting/active. */
+    fun codeWordServer(word: String): TextServer? = findCodeWordMatch(word)?.server
+
+    /** Key of the active dialogue's server, or null if no dialogue is active.
+     *  The read loop uses this to decide whether a code word must be held
+     *  (the active server's code word, or any code word when no dialogue is
+     *  active yet) or can be relayed as an ordinary word. */
+    fun activeServerKey(): String? = activeDialogue?.server?.key()
+
+    /** Returns the stop word if [nextWord] is one of [server]'s stop words
+     *  following [heldCodeWord] (only spaces/punctuation in between), i.e. the
+     *  [code word][stop word] pattern; otherwise null. The read loop uses this
+     *  to resolve a held-back code word against the next recognized word. The
+     *  two words are joined with a single space and checked with the same
+     *  matcher used for finalized lines, so the semantics are identical. */
+    fun stopWordFollows(server: TextServer, heldCodeWord: String, nextWord: String): String? {
+        if (server.stopWords.isEmpty() || server.codeWords.isEmpty()) return null
+        return findStopWordMatch(server, "$heldCodeWord $nextWord")
+    }
+
+    /**
+     * Called from the read loop when the [code word][stop word] pattern was
+     * detected word-by-word during streaming (the incremental StreamChecker
+     * can miss it, e.g. with a separator longer than its overlap window).
+     * Ends the dialogue exactly like a stop word found in the finalized
+     * line: local end, "finished" signal, and best-effort POST /stop to the
+     * server. Runs on the relay scope so the audio read loop is never
+     * blocked (it may need to await an in-flight /start).
+     */
+    fun onStreamStopWord(server: TextServer, stop: String) {
+        scope.launch {
+            try {
+                val pending = synchronized(startLock) { pendingStart }
+                if (pending != null && pending.server === server) {
+                    // /start for this very dialogue is still in flight (or
+                    // just completed): wait for its result so the dialogue
+                    // can be released properly.
+                    val dialogueId = try {
+                        pending.result.await()
+                    } catch (_: Throwable) {
+                        null // cancelled (e.g. recognition stopped)
+                    }
+                    synchronized(startLock) {
+                        if (pendingStart === pending) pendingStart = null
+                    }
+                    if (dialogueId != null) {
+                        finishByStopWord(server, dialogueId, stop)
+                    }
+                    // on failure startDialogue() already played the error
+                    // signal and the server has no dialogue to release
+                } else {
+                    val active = activeDialogue
+                    if (active != null && active.server === server) {
+                        finishByStopWord(server, active.dialogueId, stop)
+                    }
+                    // else: no dialogue with this server — nothing to finish
+                }
+            } finally {
+                // The current utterance is poisoned (its finalized line will
+                // not be relayed); make sure the next utterance can detect
+                // code words again.
+                synchronized(startLock) { streamDetected = false }
+            }
+        }
+    }
+
+    /** Stop-word ending of a dialogue: local end + "finished" signal +
+     *  best-effort POST /stop to the server (shared by all stop-word paths). */
+    private fun finishByStopWord(server: TextServer, dialogueId: String, stop: String) {
+        endDialogue("stop word '$stop' received after code word — dialogue with ${server.key()} finished (phrase not sent)")
+        playSignal(Signal.DIALOGUE_DONE)
+        onStatus("stop word '$stop' received — dialogue with ${server.key()} finished (phrase not sent)")
+        notifyServerStop(server, dialogueId, stop)
+    }
+
+    /**
+     * Relays a batch of newly completed streaming words to the active
+     * dialogue. The read loop only enqueues words once a dialogue is active
+     * (it holds them otherwise), so a missing active dialogue here means the
+     * words belong to a /start that is still in flight or failed; they are
+     * carried by the finalized line instead, so dropping is safe.
+     */
+    private suspend fun processStreamWords(text: String) {
+        if (text.isBlank()) return
+        val active = activeDialogue
+        if (active == null) {
+            Log.d(TAG, "stream words not relayed (no active dialogue): '${text.trim()}'")
+            return
+        }
+        // New text arrived -> the idle-timeout window restarts.
+        resetDialogueTimeout(active)
+        sendText(active.server, active.dialogueId, text)
+    }
+
+    /** Result of [checkStream] for the current utterance's accumulated text. */
+    enum class StreamCheckResult {
+        /** Nothing happened; keep listening. */
+        NONE,
+
+        /** A code word was detected and POST /start was fired. */
+        DIALOGUE_STARTED,
+
+        /** A stop word was received: the active dialogue was ended locally
+         *  (exactly like the server's POST /stop). The caller must not relay
+         *  the finalized phrase that contained the stop word. */
+        STOP_WORD_RECEIVED,
+    }
+
+    /**
+     * Called with the accumulated text of the current (still in-progress)
+     * utterance as it streams in:
+     *  - if no dialogue is active and a configured code word appears,
+     *    POST /start is fired immediately — without waiting for the utterance
+     *    to be finalized (the finalized line itself is relayed via /text
+     *    later, see processLine) -> [StreamCheckResult.DIALOGUE_STARTED];
+     *  - if a dialogue is active and one of its code words is followed
+     *    immediately (only spaces/punctuation in between, no other words) by
+     *    one of the server's stop words, the dialogue is ended locally
+     *    exactly like the server's POST /stop ->
+     *    [StreamCheckResult.STOP_WORD_RECEIVED]; the phrase containing the
+     *    stop word is not sent to the server;
+     *  - otherwise [StreamCheckResult.NONE].
+     *
+     * The caller (RecognitionService.readLoop) must stop calling this method
+     * for the current utterance once STOP_WORD_RECEIVED was returned and must
+     * not relay that utterance's finalized line.
+     *
+     * For per-partial use prefer [newStreamChecker]: it feeds the same checks
+     * only with the newly recognized delta (plus a bounded overlap tail), so
+     * the work per partial does not grow with the utterance length.
+     */
+    fun checkStream(text: String): StreamCheckResult = checkText(text)
+
+    /**
+     * Per-utterance incremental streaming checker for the read loop.
+     *
+     * [check] is called with each newly recognized fragment (delta). Patterns
+     * (code word / stop word) may straddle fragment boundaries, so the
+     * checker keeps a bounded tail of the previously seen text — the longest
+     * possible pattern span (code word + stop word + punctuation margin) —
+     * and scans only `tail + delta`. This keeps the per-partial cost bounded
+     * instead of rescanning the whole utterance on every partial.
+     *
+     * Not thread-safe: one checker per source read loop, like the read loop
+     * itself. [reset] starts a new utterance.
+     */
+    inner class StreamChecker {
+        private var tail = ""
+
+        /**
+         * Largest pattern span: code word + stop word + punctuation margin.
+         * The tail must hold at least this many chars so a pattern straddling
+         * the tail/delta boundary is still fully inside the scan window.
+         */
+        private fun overlapChars(): Int {
+            var ov = 0
+            for (s in servers) {
+                var code = 0
+                var stop = 0
+                for (w in s.codeWords) code = maxOf(code, w.length)
+                for (w in s.stopWords) stop = maxOf(stop, w.length)
+                ov = maxOf(ov, code + stop)
+            }
+            return ov + 32 // punctuation margin between code word and stop word
+        }
+
+        fun check(delta: String): StreamCheckResult {
+            if (delta.isEmpty()) return StreamCheckResult.NONE
+            val ov = overlapChars()
+            val from = (tail.length - ov).coerceAtLeast(0)
+            val window = if (from > 0) tail.substring(from) + delta else tail + delta
+            val res = checkText(window)
+            tail = if (window.length > ov) window.substring(window.length - ov) else window
+            return res
+        }
+
+        fun reset() {
+            tail = ""
+        }
+    }
+
+    fun newStreamChecker(): StreamChecker = StreamChecker()
+
+    /** Core streaming check on [text] (see [checkStream]). */
+    private fun checkText(text: String): StreamCheckResult {
+        val active: ActiveDialogue?
+        val stop: String?
+        val match: CodeWordMatch?
+        synchronized(startLock) {
+            active = activeDialogue
+            if (active != null) {
+                // Dialogue in progress: only the stop-word pattern matters.
+                stop = findStopWordMatch(active.server, text)
+                match = null
+            } else if (pendingStart == null) {
+                stop = null
+                val m = findCodeWordMatch(text)
+                match = m
+                if (m != null) {
+                    // fire /start right away, on its own coroutine so the audio
+                    // read loop is never blocked by the request
+                    pendingStart = PendingStart(
+                        m.server,
+                        scope.async {
+                            val dialogueId = startDialogue(m.server)
+                            if (dialogueId != null) {
+                                val dialogue = ActiveDialogue(m.server, dialogueId)
+                                synchronized(dialogueLock) {
+                                    activeDialogue = dialogue
+                                    armDialogueTimeoutLocked(dialogue)
+                                }
+                                Log.i(TAG, "dialogue ${dialogueId.take(8)}… started with ${m.server.key()}")
+                                onStatus("dialogue ${dialogueId.take(8)}… started with ${m.server.key()}")
+                            }
+                            dialogueId
+                        }
+                    )
+                    streamDetected = true
+                }
+            } else {
+                // /start already in flight for this utterance; a stop word in
+                // the same utterance is handled when the line is finalized
+                // (see processLine's pending branch).
+                stop = null
+                match = null
+            }
+        }
+        if (active != null) {
+            if (stop != null) {
+                Log.i(TAG, "stop word '$stop' received after code word (streaming) — dialogue with ${active.server.key()} finished")
+                // The /start that made this dialogue active (if any) is done;
+                // clear its pending state so the next utterance can detect
+                // code words again and processLine does not relay into a
+                // finished dialogue.
+                synchronized(startLock) {
+                    pendingStart = null
+                    streamDetected = false
+                }
+                endDialogue("stop word '$stop' received — dialogue with ${active.server.key()} finished (phrase not sent)")
+                playSignal(Signal.DIALOGUE_DONE)
+                onStatus("stop word '$stop' received — dialogue with ${active.server.key()} finished (phrase not sent)")
+                notifyServerStop(active.server, active.dialogueId, stop)
+                return StreamCheckResult.STOP_WORD_RECEIVED
+            }
+            return StreamCheckResult.NONE
+        }
+        if (match != null) {
+            Log.i(TAG, "code word '${match.word}' detected (streaming) -> ${match.server.key()}")
+            playSignal(Signal.CODE_WORD) // requirement 7
+            onStatus("code word '${match.word}' detected, starting dialogue with ${match.server.key()}")
+            return StreamCheckResult.DIALOGUE_STARTED
+        }
+        return StreamCheckResult.NONE
+    }
+
+    private suspend fun processLine(line: String, sent: Int) {
+        // The first [sent] characters of [line] were already streamed to the
+        // server word-by-word (see onStreamDelta); only the remaining tail is
+        // sent here. Stop/code-word checks still run on the full line as the
+        // authoritative pass (a streaming tail-overlap miss must not leak a
+        // stop-word phrase).
+        val tail = line.substring(sent.coerceIn(0, line.length)).trim()
+        val active = activeDialogue
+        if (active != null) {
+            // Stop word: a code word of the current dialogue followed
+            // immediately (only spaces/punctuation in between) by one of the
+            // server's stop words ends the dialogue exactly like the server's
+            // POST /stop; the phrase containing the stop word is NOT sent.
+            val stop = findStopWordMatch(active.server, line)
+            if (stop != null) {
+                Log.i(TAG, "stop word '$stop' received after code word — dialogue with ${active.server.key()} finished")
+                endDialogue("stop word '$stop' received — dialogue with ${active.server.key()} finished (phrase not sent)")
+                playSignal(Signal.DIALOGUE_DONE)
+                notifyServerStop(active.server, active.dialogueId, stop)
+                return
+            }
+            // Dialogue in progress: relay the tail to the same server,
+            // ignoring any code words (requirement 5).
+            // New text arrived -> the idle-timeout window restarts.
+            resetDialogueTimeout(active)
+            // If a streaming /start for this utterance already completed,
+            // its pending state is done — clean it up.
+            synchronized(startLock) {
+                if (pendingStart != null) {
+                    pendingStart = null
+                    streamDetected = false
+                }
+            }
+            // The tail is the phrase's last chunk: mark the phrase end
+            // (possibly with an empty body when everything was streamed).
+            sendText(active.server, active.dialogueId, tail, final = true)
+            return
+        }
+        // Read (do not clear yet) the pending streaming /start: it is cleared
+        // only after the result arrives, so checkCodeWord() cannot fire a
+        // duplicate /start while we are waiting.
+        val pending = synchronized(startLock) { pendingStart }
+        if (pending != null) {
+            // Stop word right after the code word that started this very
+            // dialogue (/start was still in flight when the line was
+            // finalized): do NOT send the phrase; end the dialogue exactly
+            // like the server's POST /stop.
+            val stop = findStopWordMatch(pending.server, line)
+            if (stop != null) {
+                val dialogueId = try {
+                    pending.result.await()
+                } catch (_: Throwable) {
+                    null // cancelled (e.g. recognition stopped)
+                }
+                synchronized(startLock) {
+                    if (pendingStart === pending) pendingStart = null
+                    streamDetected = false
+                }
+                Log.i(TAG, "stop word '$stop' received after code word — dialogue with ${pending.server.key()} finished (phrase not sent)")
+                endDialogue("stop word '$stop' received — dialogue with ${pending.server.key()} finished (phrase not sent)")
+                // the "finished" signal and the server notification only if
+                // the dialogue really started; a failed /start already played
+                // the error signal and the server has no dialogue to release
+                if (dialogueId != null) {
+                    playSignal(Signal.DIALOGUE_DONE)
+                    notifyServerStop(pending.server, dialogueId, stop)
+                }
+                return
+            }
+            // /start was already fired when the code word appeared in the
+            // streaming text; wait for its result, then relay the tail.
+            val dialogueId = try {
+                pending.result.await()
+            } catch (_: Throwable) {
+                null // cancelled (e.g. recognition stopped)
+            }
+            synchronized(startLock) {
+                if (pendingStart === pending) pendingStart = null
+                streamDetected = false
+            }
+            if (dialogueId != null) {
+                // last chunk of the phrase -> phrase-end marker (may be an
+                // empty body when the whole line was already streamed)
+                sendText(pending.server, dialogueId, tail, final = true)
+            }
+            // on failure startDialogue() already played the error signal
+            return
+        }
+        // Fallback: the code word only became visible in the finalized line
+        // (e.g. it arrived in the flush tail, after the last partial).
+        val streamFired = synchronized(startLock) {
+            val f = streamDetected
+            streamDetected = false
+            f
+        }
+        if (streamFired) {
+            // This utterance's code word was already handled by streaming
+            // detection (its /start succeeded or failed with an error signal);
+            // do not detect/retry it again for the same line.
+            return
+        }
+        val match = findCodeWordMatch(line) ?: return
+        Log.i(TAG, "code word '${match.word}' detected -> ${match.server.key()}")
+        playSignal(Signal.CODE_WORD) // requirement 7
+        onStatus("code word '${match.word}' detected, starting dialogue with ${match.server.key()}")
+        val dialogueId = startDialogue(match.server) ?: return
+        val dialogue = ActiveDialogue(match.server, dialogueId)
+        synchronized(dialogueLock) {
+            activeDialogue = dialogue
+            armDialogueTimeoutLocked(dialogue)
+        }
+        Log.i(TAG, "dialogue ${dialogueId.take(8)}… started with ${match.server.key()}")
+        onStatus("dialogue ${dialogueId.take(8)}… started with ${match.server.key()}")
+        // requirement 2: send the line that contained the code word
+        if (tail.isNotEmpty()) sendText(match.server, dialogueId, tail, final = true)
+    }
+
+    private data class CodeWordMatch(val server: TextServer, val word: String)
+
+    private fun findCodeWordMatch(line: String): CodeWordMatch? {
+        for (server in servers) {
+            for (word in server.codeWords) {
+                if (word.isNotEmpty() && line.contains(word, ignoreCase = true)) {
+                    return CodeWordMatch(server, word)
+                }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Stop-word check for an ongoing dialogue with [server]: looks for one of
+     * the server's code words followed immediately by one of the server's stop
+     * words. Only spaces and punctuation (any non-letter, non-digit character)
+     * may stand between them — other words in between invalidate the match.
+     * Returns the matched stop word, or null.
+     */
+    private fun findStopWordMatch(server: TextServer, line: String): String? {
+        if (server.stopWords.isEmpty() || server.codeWords.isEmpty()) return null
+        for (code in server.codeWords) {
+            if (code.isEmpty()) continue
+            var from = 0
+            while (from <= line.length) {
+                val codeIdx = line.indexOf(code, ignoreCase = true, startIndex = from)
+                if (codeIdx < 0) break
+                var i = codeIdx + code.length
+                // skip the allowed separators between code word and stop word
+                while (i < line.length && !line[i].isLetterOrDigit()) i++
+                for (stop in server.stopWords) {
+                    if (stop.isNotEmpty() &&
+                        line.startsWith(stop, ignoreCase = true, startIndex = i)
+                    ) {
+                        return stop
+                    }
+                }
+                from = codeIdx + 1 // allow overlapping occurrences
+            }
+        }
+        return null
+    }
+
+    /**
+     * POST /start with retries; on success registers the dialogue as active
+     * (caller must hold no lock — registration happens here). Returns the
+     * dialogueId, or null if the request failed after all attempts (in which
+     * case the error signal is played here).
+     */
+    private suspend fun startDialogue(server: TextServer): String? {
+        val dialogueId = postWithRetry {
+            val body = httpPost(server, "/start", null) ?: return@postWithRetry null
+            parseDialogueId(body)
+        }
+        if (dialogueId == null) {
+            Log.w(TAG, "dialogue with ${server.key()} not started: POST /start failed")
+            onStatus("dialogue with ${server.key()} not started: POST /start failed")
+            playSignal(Signal.DIALOGUE_ERROR)
+        }
+        return dialogueId
+    }
+
+    /** POSTs a text chunk to /text?id={dialogueId}. The server accumulates
+     *  the chunks of a phrase; [final] marks the end of the phrase
+     *  (?final=1) — the server then matches the accumulated text against
+     *  its code-phrase mapping (even with an empty body). */
+    private suspend fun sendText(server: TextServer, dialogueId: String, text: String, final: Boolean = false) {
+        val path = "/text?id=$dialogueId" + if (final) "&final=1" else ""
+        val ok = postWithRetry {
+            httpPost(server, path, text) != null
+        } == true
+        if (!ok) {
+            endDialogue("POST /text failed after retries — dialogue with ${server.key()} terminated")
+            playSignal(Signal.DIALOGUE_ERROR)
+        }
+    }
+
+    /**
+     * Notifies the relay server that the dialogue was interrupted by a stop
+     * word: POST /stop?id={dialogueId} on the server's host:port (the same
+     * endpoint shape the server uses to end a dialogue with the app). The
+     * dialogue is already finished locally at this point, so this is best
+     * effort: the request uses the usual retry policy, but failures are only
+     * logged (no error signal, the dialogue stays finished).
+     */
+    private fun notifyServerStop(server: TextServer, dialogueId: String, stop: String) {
+        scope.launch {
+            val ok = postWithRetry {
+                httpPost(server, "/stop?id=$dialogueId", null) != null
+            } == true
+            if (ok) {
+                Log.i(TAG, "POST /stop?id=${dialogueId.take(8)}… sent to ${server.key()} (stop word '$stop')")
+            } else {
+                Log.w(TAG, "failed to notify ${server.key()} about stop word '$stop' (POST /stop)")
+            }
+        }
+    }
+
+    /** 1 attempt + 2 retries with 50 ms delay (requirement 6). */
+    private suspend fun <T> postWithRetry(block: suspend () -> T?): T? {
+        repeat(MAX_ATTEMPTS) { attempt ->
+            val result = try {
+                block()
+            } catch (e: Throwable) {
+                Log.w(TAG, "request attempt ${attempt + 1} error: ${e.message}")
+                null
+            }
+            if (result != null) return result
+            if (attempt < MAX_ATTEMPTS - 1) delay(RETRY_DELAY_MS)
+        }
+        Log.w(TAG, "request failed after $MAX_ATTEMPTS attempts")
+        return null
+    }
+
+    private fun httpPost(server: TextServer, path: String, body: String?): String? {
+        val url = URL("http://${server.host}:${server.port}$path")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
+            if (body != null) {
+                doOutput = true
+                setRequestProperty("Content-Type", "text/plain; charset=utf-8")
+            }
+        }
+        try {
+            if (body != null) {
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                Log.w(TAG, "POST ${server.key()}$path -> HTTP $code")
+                return null
+            }
+            return conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** Response may be a raw UUID or JSON with a "dialogueId" field. */
+    private fun parseDialogueId(body: String): String? {
+        val trimmed = body.trim()
+        if (trimmed.isEmpty()) return null
+        return try {
+            val o = JSONObject(trimmed)
+            o.optString("dialogueId", "").trim().ifEmpty { null }
+        } catch (_: Throwable) {
+            trimmed // plain UUID string
+        }
+    }
+
+    /** Inbound POST /stop?id={dialogueId} from the relay server. */
+    private fun handleStopCallback(dialogueId: String) {
+        val active = activeDialogue
+        if (active == null) {
+            Log.i(TAG, "stop callback for unknown dialogue $dialogueId — ignored")
+            return
+        }
+        if (!active.dialogueId.equals(dialogueId, ignoreCase = true)) {
+            Log.i(TAG, "stop callback id mismatch — ignored")
+            return
+        }
+        endDialogue("server sent POST /stop — dialogue with ${active.server.key()} finished")
+        playSignal(Signal.DIALOGUE_DONE)
+    }
+
+    private fun endDialogue(reason: String) {
+        synchronized(dialogueLock) { endDialogueLocked(reason) }
+    }
+
+    /** Caller must hold dialogueLock. */
+    private fun endDialogueLocked(reason: String) {
+        val active = activeDialogue ?: return
+        activeDialogue = null
+        dialogueTimeoutJob?.cancel()
+        dialogueTimeoutJob = null
+        Log.i(TAG, reason)
+        onStatus(reason)
+    }
+
+    /** Restart the idle-timeout countdown because new text arrived. */
+    private fun resetDialogueTimeout(dialogue: ActiveDialogue) {
+        synchronized(dialogueLock) {
+            if (activeDialogue === dialogue) armDialogueTimeoutLocked(dialogue)
+        }
+    }
+
+    /**
+     * (Re)start the idle-timeout countdown for [dialogue]: after
+     * endDialogueTimeoutMs without new text (and without POST /stop from the
+     * server) the dialogue is terminated locally. 0 disables the timeout.
+     * Caller must hold dialogueLock.
+     */
+    private fun armDialogueTimeoutLocked(dialogue: ActiveDialogue) {
+        dialogueTimeoutJob?.cancel()
+        dialogueTimeoutJob = null
+        val timeoutMs = endDialogueTimeoutMs
+        if (timeoutMs <= 0L) return
+        dialogueTimeoutJob = scope.launch {
+            delay(timeoutMs)
+            synchronized(dialogueLock) {
+                if (activeDialogue === dialogue) {
+                    endDialogueLocked(
+                        "no new text for ${timeoutMs / 1000}s — dialogue with ${dialogue.server.key()} terminated (endDialogueTimeout)"
+                    )
+                }
+            }
+        }
+    }
+
+    /** Is a dialogue currently active? (used for UI/status hints) */
+    fun isDialogueActive(): Boolean = activeDialogue != null
+
+    /** End the active dialogue without waiting for the server's POST /stop (e.g. recognition stopped). */
+    fun stopDialogue() {
+        val pending = synchronized(startLock) {
+            val p = pendingStart
+            pendingStart = null
+            streamDetected = false
+            p
+        }
+        pending?.result?.cancel()
+        endDialogue("dialogue stopped locally")
+    }
+
+    /** Audio signals played by [playSignal]; each is a distinct R2-D2 style sequence. */
+    private enum class Signal {
+        /** Code word detected: a pair of rising "boop-boop" warbles. */
+        CODE_WORD,
+
+        /** Dialogue finished successfully (server sent POST /stop): a rising three-step chirp run. */
+        DIALOGUE_DONE,
+
+        /** Dialogue terminated due to an error (/start or /text failed): a descending wail. */
+        DIALOGUE_ERROR
+    }
+
+    /** One glide segment of an R2-D2 style signal: a pitch sweep with vibrato. */
+    private data class Blip(
+        val startHz: Double,
+        val endHz: Double,
+        val ms: Int,
+        /** Vibrato depth in Hz (0 = pure glide). */
+        val vibratoHz: Double = 0.0,
+        val vibratoRateHz: Double = 30.0,
+    )
+
+    /**
+     * Plays a short R2-D2 style signal on the media stream: a sequence of
+     * frequency-swept warbles (pitch glides with vibrato and a touch of the
+     * second harmonic for a robotic timbre), each with a fast fade in/out and
+     * a short silence gap between them. Runs on a daemon thread; failures are
+     * logged but never thrown (best-effort).
+     */
+    private fun playSignal(signal: Signal) {
+        val blips = when (signal) {
+            // attention: two quick rising warbles ("boop-boop!")
+            Signal.CODE_WORD -> listOf(
+                Blip(700.0, 2100.0, 90, vibratoHz = 120.0),
+                Blip(900.0, 2500.0, 120, vibratoHz = 150.0),
+            )
+            // success: a rising three-step chirp run
+            Signal.DIALOGUE_DONE -> listOf(
+                Blip(800.0, 1500.0, 75, vibratoHz = 90.0),
+                Blip(1100.0, 2000.0, 75, vibratoHz = 110.0),
+                Blip(1500.0, 2800.0, 130, vibratoHz = 140.0),
+            )
+            // error: a descending wail
+            Signal.DIALOGUE_ERROR -> listOf(
+                Blip(1700.0, 500.0, 190, vibratoHz = 200.0),
+                Blip(950.0, 240.0, 280, vibratoHz = 160.0),
+            )
+        }
+        Log.i(TAG, "beep: starting ($signal)")
+        thread(name = "gigaam-beep", isDaemon = true) {
+            try {
+                val rate = 16000
+                val gapMs = 20 // silence between blips
+                val gapSamples = rate * gapMs / 1000
+                val blipSamples = blips.map { rate * it.ms / 1000 }
+                val totalSamples =
+                    blipSamples.sum() + gapSamples * (blips.size - 1).coerceAtLeast(0)
+                val buf = ByteArray(totalSamples * 2)
+                var pos = 0
+                for ((idx, blip) in blips.withIndex()) {
+                    val samples = blipSamples[idx]
+                    val fade = (samples / 8).coerceAtLeast(1)
+                    var phase = 0.0 // accumulated phase -> smooth glide, no clicks
+                    for (i in 0 until samples) {
+                        val prog = i.toDouble() / samples
+                        val t = i.toDouble() / rate
+                        val base = blip.startHz + (blip.endHz - blip.startHz) * prog
+                        val f = if (blip.vibratoHz > 0) {
+                            base + blip.vibratoHz *
+                                sin(2.0 * Math.PI * blip.vibratoRateHz * t)
+                        } else base
+                        phase += 2.0 * Math.PI * f / rate
+                        // fade in/out to avoid clicks
+                        val env = when {
+                            i < fade -> i.toDouble() / fade
+                            i > samples - fade -> (samples - i).toDouble() / fade
+                            else -> 1.0
+                        }
+                        // fundamental + a touch of octave: robotic R2-D2 timbre
+                        val v = (sin(phase) + 0.3 * sin(2.0 * phase)) / 1.3 *
+                            env * 0.45 * 32767
+                        val vi = v.toInt().coerceIn(-32768, 32767)
+                        buf[2 * (pos + i)] = (vi and 0xFF).toByte()
+                        buf[2 * (pos + i) + 1] = ((vi shr 8) and 0xFF).toByte()
+                    }
+                    pos += samples
+                    if (idx < blips.size - 1) pos += gapSamples // gap stays silent (zeros)
+                }
+                val minBuf = AudioTrack.getMinBufferSize(
+                    rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
+                )
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setSampleRate(rate)
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(maxOf(minBuf, buf.size))
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+                track.write(buf, 0, buf.size)
+                track.play()
+                val totalMs = blips.sumOf { it.ms } + gapMs * (blips.size - 1)
+                Log.i(TAG, "beep: played ($signal) ${totalMs}ms @ ${rate}Hz")
+                Thread.sleep(totalMs.toLong() + 150)
+                track.release()
+            } catch (e: Throwable) {
+                // signal is best-effort
+                Log.w(TAG, "beep failed: ${e.message}")
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG = "GigaAMTextRelay"
+        private const val MAX_ATTEMPTS = 3 // 1 + 2 retries
+        private const val RETRY_DELAY_MS = 50L
+        private const val CONNECT_TIMEOUT_MS = 5000
+        private const val READ_TIMEOUT_MS = 5000
+    }
+}
+
+/**
+ * Minimal HTTP/1.1 server that accepts POST /stop?id={dialogueId} callbacks
+ * from text-relay servers and replies 200 OK. Everything else gets 404.
+ */
+class StopCallbackServer(
+    private val port: Int,
+    private val onStop: (String) -> Unit,
+) {
+    @Volatile private var running = false
+    private var serverSocket: ServerSocket? = null
+    private var acceptThread: Thread? = null
+
+    @Throws(Exception::class)
+    fun start() {
+        val ss = ServerSocket(port)
+        serverSocket = ss
+        running = true
+        acceptThread = thread(name = "gigaam-stop-callback", isDaemon = true) {
+            while (running && !ss.isClosed) {
+                try {
+                    val sock = ss.accept()
+                    thread(name = "gigaam-stop-conn", isDaemon = true) { handle(sock) }
+                } catch (_: Throwable) {
+                    // socket closed or accept error: exit loop
+                    break
+                }
+            }
+        }
+    }
+
+    fun stop() {
+        running = false
+        try { serverSocket?.close() } catch (_: Throwable) {}
+        acceptThread?.interrupt()
+    }
+
+    private fun handle(sock: Socket) {
+        try {
+            sock.use { s ->
+                s.soTimeout = 5000
+                val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.US_ASCII))
+                val requestLine = reader.readLine() ?: return
+                // consume headers
+                while (true) {
+                    val h = reader.readLine() ?: break
+                    if (h.isEmpty()) break
+                }
+                val parts = requestLine.split(" ")
+                val path = if (parts.size >= 2) parts[1] else ""
+                val id = parseQueryParam(path, "id")
+                if (parts.size >= 2 && parts[0].equals("POST", true) &&
+                    parts[1].substringBefore('?') == "/stop" && id != null
+                ) {
+                    respond(s, 200, "OK")
+                    onStop(id)
+                } else {
+                    respond(s, 404, "Not Found")
+                }
+            }
+        } catch (_: Throwable) {
+            // client went away; nothing to do
+        }
+    }
+
+    private fun respond(s: Socket, code: Int, message: String) {
+        val body = "$code $message"
+        val resp = "HTTP/1.1 $body\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body"
+        s.getOutputStream().write(resp.toByteArray(Charsets.US_ASCII))
+        s.getOutputStream().flush()
+    }
+
+    private fun parseQueryParam(path: String, name: String): String? {
+        val query = path.substringAfter('?', "")
+        if (query.isEmpty()) return null
+        for (pair in query.split("&")) {
+            val k = pair.substringBefore('=')
+            val v = pair.substringAfter('=', "")
+            if (k == name && v.isNotEmpty()) {
+                return java.net.URLDecoder.decode(v, "UTF-8")
+            }
+        }
+        return null
+    }
+}
