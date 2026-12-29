@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Полная пересборка модели GigaAM для телефона (с нуля).
+
+Что делает скрипт:
+  1. Удаляет старые артефакты модели (model-for-phone/, zip, рабочий каталог).
+  2. Проверяет наличие репозитория GigaAM (рядом с проектом); при отсутствии
+     клонирует его с https://github.com/salute-developers/GigaAM.
+  3. Доустанавливает недостающие Python-пакеты (torch, onnx, onnxruntime, gigaam).
+  4. Экспортирует модель в ONNX fp32 (android-app/export_mobile_onnx.py). Веса
+     модели при первом запуске скачиваются gigaam в ~/.cache/gigaam.
+  5. Квантует step-модель в int8 (android-app/quantize_step_onnx.py).
+  6. Собирает model-for-phone/ — 8 файлов, которые читает приложение
+     (step-модель — int8-версия).
+  7. Упаковывает gigaam-<модель>-phone-model.zip.
+
+Запуск (из .venv проекта):
+    python rebuild_phone_model.py
+    python rebuild_phone_model.py --model v4_rnnt --future-context-ms 160
+    python rebuild_phone_model.py --keep-work    # оставить fp32-экспорт после сборки
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+from typing import Optional
+
+ROOT = Path(__file__).resolve().parent
+GIGAAM_REPO_URL = "https://github.com/salute-developers/GigaAM"
+
+# Файлы, которые читает Android-приложение (см. android-app/README_ANDROID.md).
+# Step-модель берётся квантованной (int8), остальные — как в fp32-экспорте.
+PHONE_FILES = (
+    "mel_config.json",
+    "mel_filterbank.json",
+    "{prefix}.streaming.json",
+    "{prefix}_stream_frontend.onnx",
+    "{prefix}_stream_step.onnx",
+    "{prefix}_e2e_decoder.onnx",
+    "{prefix}_e2e_joint.onnx",
+    "{prefix}_e2e_tokenizer.model",
+)
+
+
+def run(cmd: list, env: Optional[dict] = None) -> None:
+    print("+", " ".join(str(c) for c in cmd), flush=True)
+    subprocess.check_call([str(c) for c in cmd], env=env)
+
+
+def ensure_gigaam_repo() -> Path:
+    """Возвращает путь к репозиторию GigaAM; при отсутствии клонирует его."""
+    repo = ROOT.parent / "GigaAM"
+    if not repo.exists():
+        print(f"Репозиторий GigaAM отсутствует — клонирую в {repo}", flush=True)
+        run(["git", "clone", GIGAAM_REPO_URL, repo])
+    elif not (repo / "gigaam").is_dir():
+        raise SystemExit(f"Каталог {repo} не похож на репозиторий GigaAM")
+    return repo
+
+
+def ensure_deps(repo: Path) -> None:
+    """Доустанавливает недостающие пакеты в текущее окружение Python."""
+    import importlib
+
+    missing = []
+    for mod, pkg in (
+        ("torch", "torch"),
+        ("onnx", "onnx"),
+        ("onnxruntime", "onnxruntime"),
+    ):
+        try:
+            importlib.import_module(mod)
+        except ImportError:
+            missing.append(pkg)
+    if missing:
+        print(f"Устанавливаю пакеты: {', '.join(missing)}", flush=True)
+        run([sys.executable, "-m", "pip", "install", *missing])
+
+    # gigaam: либо установлен в окружение, либо импортируется из репозитория
+    # (для подпроцессов каталог репозитория передаётся через PYTHONPATH).
+    sys.path.insert(0, str(repo))
+    try:
+        importlib.import_module("gigaam")
+    except ImportError:
+        print(f"gigaam не найден — устанавливаю из {repo}", flush=True)
+        run([sys.executable, "-m", "pip", "install", str(repo)])
+
+
+def subprocess_env(repo: Path) -> dict:
+    env = os.environ.copy()
+    pp = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = str(repo) + (os.pathsep + pp if pp else "")
+    return env
+
+
+def clean(work: Path, zip_path: Path) -> None:
+    for p in (ROOT / "model-for-phone", zip_path, work):
+        if p.exists():
+            print("Удаляю", p, flush=True)
+            if p.is_dir():
+                shutil.rmtree(p)
+            else:
+                p.unlink()
+
+
+def export(model: str, future_ctx_ms: int, work: Path, env: dict) -> None:
+    work.mkdir(parents=True, exist_ok=True)
+    run(
+        [
+            sys.executable,
+            ROOT / "android-app" / "export_mobile_onnx.py",
+            "--model", model,
+            "--out", str(work),
+            "--future-context-ms", str(future_ctx_ms),
+        ],
+        env=env,
+    )
+
+
+def quantize(work: Path, prefix: str, env: dict) -> Path:
+    step_int8 = work / "step_int8.onnx"
+    run(
+        [
+            sys.executable,
+            ROOT / "android-app" / "quantize_step_onnx.py",
+            "--in", str(work / f"{prefix}_stream_step.onnx"),
+            "--out", str(step_int8),
+        ],
+        env=env,
+    )
+    return step_int8
+
+
+def assemble(work: Path, prefix: str, step_int8: Path) -> Path:
+    """Собирает model-for-phone/ из fp32-экспорта + int8 step-модели."""
+    out = ROOT / "model-for-phone"
+    out.mkdir(parents=True, exist_ok=True)
+    step_fp32_size = (work / f"{prefix}_stream_step.onnx").stat().st_size
+    for tpl in PHONE_FILES:
+        name = tpl.format(prefix=prefix)
+        src = step_int8 if name.endswith("_stream_step.onnx") else work / name
+        if not src.exists():
+            raise SystemExit(f"Нет файла после экспорта: {src}")
+        shutil.copy2(src, out / name)
+        if name.endswith("_stream_step.onnx"):
+            size = (out / name).stat().st_size
+            if size * 2 > step_fp32_size:
+                raise SystemExit(
+                    "Квантование не сработало: размер step-модели не уменьшился "
+                    f"({size} >= {step_fp32_size // 2})"
+                )
+    return out
+
+
+def pack_zip(out: Path, zip_path: Path) -> None:
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(out.iterdir()):
+            z.write(f, arcname=f.name)
+
+
+def main() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter
+    )
+    ap.add_argument("--model", default="v4_rnnt", help="Имя модели GigaAM")
+    ap.add_argument(
+        "--future-context-ms", type=int, default=160,
+        help="Потоковый контекст модели (мс): 160 / 320 / 640",
+    )
+    ap.add_argument(
+        "--work-dir", default=None,
+        help="Каталог fp32-экспорта (по умолчанию build/model-export)",
+    )
+    ap.add_argument(
+        "--keep-work", action="store_true",
+        help="не удалять рабочий каталог после сборки",
+    )
+    ap.add_argument(
+        "--skip-clean", action="store_true",
+        help="не удалять старые артефакты перед сборкой",
+    )
+    args = ap.parse_args()
+
+    work = Path(args.work_dir) if args.work_dir else ROOT / "build" / "model-export"
+    zip_path = ROOT / f"gigaam-{args.model}-phone-model.zip"
+
+    repo = ensure_gigaam_repo()
+    ensure_deps(repo)
+    env = subprocess_env(repo)
+
+    if not args.skip_clean:
+        clean(work, zip_path)
+
+    print("=== 1/4. Экспорт ONNX (fp32) ===", flush=True)
+    export(args.model, args.future_context_ms, work, env)
+
+    mel_cfg = json.loads((work / "mel_config.json").read_text(encoding="utf-8"))
+    prefix = mel_cfg["model_prefix"]
+    print(f"Префикс файлов модели: {prefix}", flush=True)
+
+    print("=== 2/4. Квантование step-модели в int8 ===", flush=True)
+    step_int8 = quantize(work, prefix, env)
+
+    print("=== 3/4. Сборка model-for-phone ===", flush=True)
+    out = assemble(work, prefix, step_int8)
+
+    print("=== 4/4. Упаковка zip ===", flush=True)
+    pack_zip(out, zip_path)
+
+    if not args.keep_work:
+        shutil.rmtree(work, ignore_errors=True)
+
+    print("\nГотово:", flush=True)
+    for f in sorted(out.iterdir()):
+        print(f"  {f.name:<48} {f.stat().st_size / 1e6:8.1f} МБ")
+    print(f"  {zip_path.name:<48} {zip_path.stat().st_size / 1e6:8.1f} МБ")
+
+
+if __name__ == "__main__":
+    main()
