@@ -4,6 +4,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Phone microphone as a local audio source (opt-in in Settings) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Required for the microphone foreground-service type on Android 14+ -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- To read model files placed on shared storage (optional legacy path) -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
 
@@ -29,6 +33,6 @@
         <service
             android:name=".RecognitionService"
             android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="dataSync|microphone" />
     </application>
 </manifest>

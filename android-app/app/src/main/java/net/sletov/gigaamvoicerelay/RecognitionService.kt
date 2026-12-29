@@ -1,16 +1,22 @@
 package net.sletov.gigaamvoicerelay
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.util.Log
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -24,6 +30,9 @@ import kotlin.math.sqrt
  * Foreground service that:
  * - holds the ONNX recognizer (shared, sequential inference)
  * - maintains TCP connections to 1..N audio sources (raw PCM s16le mono 16k)
+ * - optionally captures the phone's own microphone as an extra source (key
+ *   "mic", see Prefs.getUsePhoneMic) so the phone itself is an audio source
+ *   and no external mic-to-TCP software is needed on it
  * - feeds decoded text to UI via a SharedFlow
  */
 class RecognitionService : Service() {
@@ -89,6 +98,10 @@ class RecognitionService : Service() {
     // idle timeout (s) for an active text-relay dialogue; 0 = disabled
     @Volatile var endDialogueTimeoutS: Int = Prefs.DEFAULT_END_DIALOGUE_TIMEOUT_S
 
+    // phone microphone as a local audio source (opt-in in Settings); the
+    // mic joins the TCP sources as an extra source with key MIC_SOURCE_KEY
+    @Volatile private var usePhoneMic: Boolean = false
+
     // relays finalized transcript lines to configured text servers (code words -> dialogue)
     private lateinit var textRelay: TextRelay
 
@@ -99,6 +112,7 @@ class RecognitionService : Service() {
         modelDirPath = Prefs.getModelPath(this)
         sources.addAll(Prefs.getSources(this))
         silenceMs = Prefs.getSilencePauseMs(this)
+        usePhoneMic = Prefs.getUsePhoneMic(this)
         endDialogueTimeoutS = Prefs.getEndDialogueTimeoutS(this)
         textRelay = TextRelay { msg -> emit("system", msg, true) }
         textRelay.setServers(Prefs.getTextServers(this))
@@ -132,9 +146,9 @@ class RecognitionService : Service() {
     fun startAll() {
         if (running) return
         val sourcesSnapshot = sources.toList()
-        DiagLog.log("startAll: sources=${sourcesSnapshot.size} modelDir=${resolveModelDir().absolutePath}")
-        if (sourcesSnapshot.isEmpty()) {
-            emit("system", "No audio sources configured. Open Settings and add at least one host:port.", true)
+        DiagLog.log("startAll: sources=${sourcesSnapshot.size} phoneMic=$usePhoneMic modelDir=${resolveModelDir().absolutePath}")
+        if (sourcesSnapshot.isEmpty() && !usePhoneMic) {
+            emit("system", "No audio sources configured. Open Settings and add at least one host:port, or turn on the phone microphone.", true)
             return
         }
         val modelDir = resolveModelDir()
@@ -144,10 +158,12 @@ class RecognitionService : Service() {
         }
         running = true
         for (s in sources) startSource(s)
+        if (usePhoneMic) startMicSource()
         // listen for the servers' POST /stop callbacks while recognizing
         textRelay.startStopServer()
-        emit("system", "Recognition started. Sources: ${sources.size}", true)
-        updateNotif("Listening ${sources.size} source(s)")
+        val total = sources.size + if (usePhoneMic) 1 else 0
+        emit("system", "Recognition started. Sources: $total", true)
+        updateNotif("Listening $total source(s)")
     }
 
     fun stopAll() {
@@ -205,6 +221,22 @@ class RecognitionService : Service() {
         textRelay.setStopCallbackPort(port)
     }
 
+    /**
+     * Apply the phone-microphone setting immediately: start/stop the mic
+     * source while recognition is running. The setting is also persisted by
+     * the caller (SettingsActivity), so a service restart picks it up.
+     */
+    fun applyPhoneMic(enabled: Boolean) {
+        usePhoneMic = enabled
+        if (running) {
+            if (enabled) startMicSource() else stopMicSource()
+        }
+    }
+
+    private fun stopMicSource() {
+        jobs.remove(MIC_SOURCE_KEY)?.cancel()
+    }
+
     fun addAndStartSource(source: AudioSource) {
         sources.add(source)
         if (running) startSource(source)
@@ -240,8 +272,10 @@ class RecognitionService : Service() {
                         backoff = 1000L
                         DiagLog.log("connected ($key) ${source.host}:${source.port}")
                         emit(key, "connected", false)
-                        readLoop(key, sock, rec)
+                        readLoop(key, SocketChunkSource(sock), rec)
                     }
+                } catch (e: CancellationException) {
+                    throw e // job cancelled (source removed / stop): not an error
                 } catch (e: Throwable) {
                     if (running) emit(key, "disconnected: ${e.message}", false)
                 }
@@ -252,9 +286,134 @@ class RecognitionService : Service() {
         }
     }
 
-    private suspend fun readLoop(sourceKey: String, socket: Socket, rec: GigaamOnnxRecognizer) {
-        val input = socket.getInputStream()
-        val buf = ByteArray(3200) // 100ms at 16kHz s16le
+    /**
+     * Starts the phone-microphone source: captures 16 kHz mono s16le from the
+     * built-in mic via [AudioRecord] and feeds it through the same recognition
+     * pipeline as a TCP source (source key [MIC_SOURCE_KEY]). Requires the
+     * RECORD_AUDIO runtime permission (requested from the Settings screen).
+     *
+     * Like the TCP loop, retries with backoff — the mic can be temporarily
+     * busy (another app recording) or the permission revoked meanwhile. While
+     * the service runs as a foreground service with the "microphone" type
+     * declared, capture also works with the app in the background.
+     */
+    private fun startMicSource() {
+        val key = MIC_SOURCE_KEY
+        if (jobs.containsKey(key)) return
+        jobs[key] = scope.launch {
+            // per-source recognizer = per-source streaming state (same as TCP)
+            val tRec = System.nanoTime()
+            val rec = try {
+                recognizers.getOrPut(key) { GigaamOnnxRecognizer(this@RecognitionService, resolveModelDir()) }
+            } catch (e: Throwable) {
+                DiagLog.log("model load failed ($key): ${Log.getStackTraceString(e)}")
+                Log.e(TAG, "model load failed ($key)", e)
+                emit(key, "model load failed: ${e.message}", true)
+                return@launch
+            }
+            DiagLog.log("recognizer ready ($key) in ${(System.nanoTime() - tRec) / 1_000_000}ms")
+            var backoff = 1000L
+            while (isActive && running) {
+                if (!hasMicrophonePermission()) {
+                    DiagLog.log("mic ($key): RECORD_AUDIO permission not granted")
+                    emit(key, "microphone permission not granted — grant it in Settings", false)
+                } else {
+                    emit(key, "opening microphone...", false)
+                    var ar: AudioRecord? = null
+                    try {
+                        ar = createMicRecord()
+                            ?: throw IllegalStateException("AudioRecord unavailable (sample rate unsupported?)")
+                        ar.startRecording()
+                        DiagLog.log("microphone recording started ($key) ${ar.sampleRate}Hz")
+                        emit(key, "recording", false)
+                        backoff = 1000L
+                        readLoop(key, MicChunkSource(ar), rec)
+                    } catch (e: CancellationException) {
+                        throw e // job cancelled (mic disabled / stop): not an error
+                    } catch (e: Throwable) {
+                        DiagLog.log("microphone error ($key): ${Log.getStackTraceString(e)}")
+                        if (running) emit(key, "microphone error: ${e.message}", false)
+                    } finally {
+                        try { ar?.stop() } catch (_: Throwable) {}
+                        try { ar?.release() } catch (_: Throwable) {}
+                    }
+                }
+                if (!running) break
+                delay(backoff)
+                backoff = minOf(backoff * 2, 10000L)
+            }
+            DiagLog.log("mic source loop ended ($key)")
+        }
+    }
+
+    private fun hasMicrophonePermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Creates an initialized 16 kHz mono s16le [AudioRecord] for speech
+     * recognition. Tries [MediaRecorder.AudioSource.VOICE_RECOGNITION] first
+     * (platform processing tuned for recognition) and falls back to [MIC].
+     * Returns null when no capture device/parameter combination works.
+     */
+    private fun createMicRecord(): AudioRecord? {
+        val rate = MIC_SAMPLE_RATE
+        val minBuf = AudioRecord.getMinBufferSize(
+            rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
+        )
+        if (minBuf <= 0) {
+            DiagLog.log("mic: getMinBufferSize($rate) returned $minBuf")
+            return null
+        }
+        // headroom so a slow recognizer does not overflow the native buffer
+        val bufBytes = maxOf(minBuf * 2, PCM_CHUNK_BYTES * 4)
+        for (src in intArrayOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)) {
+            val ar = try {
+                AudioRecord(src, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufBytes)
+            } catch (e: Throwable) {
+                DiagLog.log("mic: AudioRecord(source=$src) failed: ${e.message}")
+                null
+            } ?: continue
+            if (ar.state == AudioRecord.STATE_INITIALIZED) return ar
+            DiagLog.log("mic: AudioRecord(source=$src) not initialized")
+            try { ar.release() } catch (_: Throwable) {}
+        }
+        return null
+    }
+
+    /**
+     * Abstraction over an audio chunk source for [readLoop]: a TCP socket or
+     * the phone microphone. [readChunk] blocks until a chunk is available.
+     */
+    private interface PcmChunkSource {
+        /** Reads up to [buf].size bytes; returns the byte count (<= 0 = source ended). */
+        suspend fun readChunk(buf: ByteArray): Int
+
+        /** Estimated milliseconds of unread audio queued up (0 = not tracked). */
+        fun backlogMs(): Long
+    }
+
+    /** TCP source: raw PCM s16le mono 16 kHz pushed by a remote host. */
+    private inner class SocketChunkSource(sock: Socket) : PcmChunkSource {
+        private val input = sock.getInputStream()
+        override suspend fun readChunk(buf: ByteArray): Int =
+            withContext(Dispatchers.IO) { input.read(buf) }
+        override fun backlogMs(): Long = input.available().toLong() * 1000 / BYTES_PER_SEC
+    }
+
+    /**
+     * Microphone source. No application-level backlog guard is needed: when
+     * the recognizer falls behind, the AudioRecord native buffer overflows
+     * and drops the stale audio on its own (built-in latency cap).
+     */
+    private inner class MicChunkSource(private val record: AudioRecord) : PcmChunkSource {
+        override suspend fun readChunk(buf: ByteArray): Int =
+            withContext(Dispatchers.IO) { record.read(buf, 0, buf.size) }
+        override fun backlogMs(): Long = 0
+    }
+
+    private suspend fun readLoop(sourceKey: String, audio: PcmChunkSource, rec: GigaamOnnxRecognizer) {
+        val buf = ByteArray(PCM_CHUNK_BYTES) // 100ms at 16kHz s16le
         var utterMs = 0
         var speechMs = 0
         var silenceAccum = 0
@@ -431,10 +590,10 @@ class RecognitionService : Service() {
         }
 
         while (running) {
-            val n = withContext(Dispatchers.IO) { input.read(buf) }
+            val n = audio.readChunk(buf)
             if (n <= 0) break
             val chunk = buf.copyOf(n)
-            val backlogMs = input.available().toLong() * 1000 / BYTES_PER_SEC
+            val backlogMs = audio.backlogMs()
             if (!dropping && backlogMs > MAX_BACKLOG_MS) {
                 dropping = true
                 Log.w(
@@ -510,8 +669,8 @@ class RecognitionService : Service() {
                 flushUtterance()
             }
         }
-        // socket closed
-        DiagLog.log("socket closed ($sourceKey): speechMs=$speechMs rawLen=${utterance.length}")
+        // audio source ended (TCP socket closed / microphone stopped)
+        DiagLog.log("audio source ended ($sourceKey): speechMs=$speechMs rawLen=${utterance.length}")
         if (speechMs > 0 || utterance.isNotEmpty()) {
             flushUtterance()
         } else {
@@ -600,6 +759,12 @@ class RecognitionService : Service() {
         private const val MAX_HISTORY_LINES = 500
         // 16 kHz mono s16le = 32000 bytes per second of audio
         private const val BYTES_PER_SEC = 32000L
+        // Source key of the phone-microphone source (shown in the transcript)
+        const val MIC_SOURCE_KEY = "mic"
+        // Capture rate of the phone microphone (matches the pipeline: 16 kHz)
+        private const val MIC_SAMPLE_RATE = 16000
+        // Read chunk size: 100ms at 16 kHz s16le
+        private const val PCM_CHUNK_BYTES = 3200
         // Latency guard: drop stale audio once the backlog grows beyond this
         private const val MAX_BACKLOG_MS = 2000L
         // ...and resume processing once it drains back below this

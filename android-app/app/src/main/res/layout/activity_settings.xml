@@ -128,6 +128,26 @@
             android:layout_marginBottom="8dp"
             android:background="#888888" />
 
+        <CheckBox
+            android:id="@+id/usePhoneMicCheck"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Listen to phone microphone" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="The phone itself becomes an audio source: speech is recognized from the built-in microphone, so no external mic-to-TCP software is needed on this phone. Works in addition to the TCP sources below; asks for the microphone permission when turned on."
+            android:textSize="12sp"
+            android:paddingBottom="4dp" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="8dp"
+            android:background="#888888" />
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

@@ -11,12 +11,29 @@ object Prefs {
     private const val KEY_MODEL_PATH = "model_path"
     private const val KEY_SILENCE_PAUSE_MS = "silence_pause_ms"
     private const val KEY_TEXT_SERVERS = "text_servers_json"
+    private const val KEY_USE_PHONE_MIC = "use_phone_mic"
 
     /** Default silence pause (ms) after which an utterance line is closed. */
     const val DEFAULT_SILENCE_PAUSE_MS = 800
 
     /** Upper bound accepted from the Settings screen. */
     const val MAX_SILENCE_PAUSE_MS = 60000
+
+    /**
+     * When enabled, the phone's own microphone becomes an audio source (in
+     * addition to the TCP sources configured in Settings): speech is captured
+     * directly from the built-in mic, so no external mic-to-TCP software is
+     * needed on the same phone. Off by default.
+     */
+    fun getUsePhoneMic(context: Context): Boolean {
+        val sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        return sp.getBoolean(KEY_USE_PHONE_MIC, false)
+    }
+
+    fun setUsePhoneMic(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_USE_PHONE_MIC, enabled).apply()
+    }
 
     private const val KEY_END_DIALOGUE_TIMEOUT_S = "end_dialogue_timeout_s"
 

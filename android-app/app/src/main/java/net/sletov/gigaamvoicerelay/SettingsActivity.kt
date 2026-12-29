@@ -1,9 +1,11 @@
 package net.sletov.gigaamvoicerelay
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.IBinder
@@ -11,11 +13,13 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ListView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -36,6 +40,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var serverStopWordsInput: EditText
     private lateinit var endDialogueTimeoutInput: EditText
     private lateinit var stopPortInput: EditText
+    private lateinit var micCheckBox: CheckBox
     private lateinit var list: ListView
     private lateinit var adapter: ArrayAdapter<String>
     private val sourceItems = ArrayList<String>()
@@ -50,6 +55,10 @@ class SettingsActivity : AppCompatActivity() {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             service = (binder as RecognitionService.LocalBinder).get()
             bound = true
+            // The service may have been created before the mic toggle was
+            // changed (its bind was still pending); sync the persisted state
+            // so the service field never diverges from Prefs.
+            service?.applyPhoneMic(Prefs.getUsePhoneMic(this@SettingsActivity))
         }
         override fun onServiceDisconnected(name: ComponentName?) { bound = false; service = null }
     }
@@ -60,6 +69,19 @@ class SettingsActivity : AppCompatActivity() {
 
     private val pickModelArchive = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importModelArchive(uri)
+    }
+
+    /**
+     * Result of the RECORD_AUDIO request launched when the user turns on the
+     * phone-microphone source. The toggle is only persisted (and applied to
+     * the service) once the permission decision is known.
+     */
+    private val micPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        micCheckBox.isChecked = granted
+        persistPhoneMic(granted)
+        if (!granted) {
+            Toast.makeText(this, "Microphone permission is required to listen to the phone mic", Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -77,12 +99,24 @@ class SettingsActivity : AppCompatActivity() {
         serverStopWordsInput = findViewById(R.id.serverStopWordsInput)
         endDialogueTimeoutInput = findViewById(R.id.endDialogueTimeoutInput)
         stopPortInput = findViewById(R.id.stopPortInput)
+        micCheckBox = findViewById(R.id.usePhoneMicCheck)
         serverList = findViewById(R.id.settingsServersList)
 
         modelPathInput.setText(Prefs.getModelPath(this))
         silencePauseInput.setText(Prefs.getSilencePauseMs(this).toString())
         endDialogueTimeoutInput.setText(Prefs.getEndDialogueTimeoutS(this).toString())
         stopPortInput.setText(Prefs.getStopCallbackPort(this).toString())
+        micCheckBox.isChecked = Prefs.getUsePhoneMic(this)
+        micCheckBox.setOnClickListener {
+            val want = micCheckBox.isChecked
+            if (want && !hasRecordAudioPermission()) {
+                // Ask for the runtime permission; the box is corrected (and
+                // the setting persisted) when the result arrives.
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            } else {
+                persistPhoneMic(want)
+            }
+        }
         sourceItems.clear()
         sourceItems.addAll(Prefs.getSources(this).map { it.toString() })
 
@@ -224,10 +258,12 @@ class SettingsActivity : AppCompatActivity() {
             Prefs.setEndDialogueTimeoutS(this, endDialogueTimeout)
             Prefs.setStopCallbackPort(this, stopPort)
             Prefs.saveTextServers(this, serverItems)
+            Prefs.setUsePhoneMic(this, micCheckBox.isChecked)
             service?.applySilenceSettings(silencePause)
             service?.applyEndDialogueTimeout(endDialogueTimeout)
             service?.applyStopCallbackPort(stopPort)
             service?.applyTextServers(serverItems)
+            service?.applyPhoneMic(micCheckBox.isChecked)
             service?.applySettings(sources, modelPath)
             Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
             finish()
@@ -385,6 +421,16 @@ class SettingsActivity : AppCompatActivity() {
         if (v !in 1..65535) return
         Prefs.setStopCallbackPort(this, v)
         service?.applyStopCallbackPort(v)
+    }
+
+    private fun hasRecordAudioPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /** Persists the phone-mic toggle immediately and applies it to a bound service. */
+    private fun persistPhoneMic(enabled: Boolean) {
+        Prefs.setUsePhoneMic(this, enabled)
+        service?.applyPhoneMic(enabled)
     }
 
     override fun onDestroy() {

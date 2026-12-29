@@ -117,6 +117,10 @@ class MainActivity : AppCompatActivity() {
         val modelPath = Prefs.getModelPath(this)
         sourceItems.clear()
         sourceItems.addAll(sources.map { it.toString() })
+        if (Prefs.getUsePhoneMic(this)) {
+            // display-only entry: the phone mic is a local source, not a TCP host
+            sourceItems.add("${RecognitionService.MIC_SOURCE_KEY} (phone microphone)")
+        }
         adapter.notifyDataSetChanged()
         renderModelPath()
         val svc = service
