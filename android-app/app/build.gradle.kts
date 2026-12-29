@@ -9,10 +9,15 @@ android {
 
     defaultConfig {
         applicationId = "net.sletov.gigaamvoicerelay"
-        minSdk = 29
+        minSdk = 24
         targetSdk = 31
         versionCode = 1
         versionName = "1.0"
+        // Только реальные ABI телефонов; x86/x86_64 — эмуляторы, а .so ORT
+        // по ~25-43 МБ на ABI раздувают APK вдвое.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     buildTypes {
@@ -38,5 +43,5 @@ dependencies {
     implementation("androidx.recyclerview:recyclerview:1.3.2")
 
     // Offline inference (ONNX Runtime for Android, CPU)
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
 }

@@ -1,4 +1,4 @@
-# GigaAM Voice — оффлайн-распознавание на Android 10+
+# GigaAM Voice Relay — оффлайн-распознавание на Android 7+
 
 Android-приложение в [android-app/](android-app/), которое принимает живое аудио по TCP от одного или нескольких источников и **расшифровывает его прямо на телефоне** моделью [GigaAM](https://github.com/salute-developers/GigaAM) через ONNX Runtime (CPU). Интернет/облако для инференса не требуются.
 
@@ -51,7 +51,7 @@ cd android-app
 gradlew assembleDebug
 ```
 
-`minSdk = 29` (Android 10), `targetSdk = 31`. Инференс выполняется через `com.microsoft.onnxruntime:onnxruntime-android` (CPU).
+`minSdk = 24` (Android 7), `targetSdk = 31`. Инференс выполняется через `com.microsoft.onnxruntime:onnxruntime-android` (CPU).
 
 ### 3. Загрузить модель на телефон
 
@@ -78,7 +78,7 @@ gradlew assembleDebug
 | [GigaamOnnxRecognizer.kt](android-app/app/src/main/java/net/sletov/gigaamvoicerelay/GigaamOnnxRecognizer.kt) | Потоковый ONNX-инференс (`frontend` → `step`) и жадный RNNT-декодер (`decoder`/`joint`) |
 | [MelFrontend.kt](android-app/app/src/main/java/net/sletov/gigaamvoicerelay/MelFrontend.kt) | Log-mel frontend, соответствующий `gigaam/preprocess.py` (`center=False`) |
 | [SentencePieceTokenizer.kt](android-app/app/src/main/java/net/sletov/gigaamvoicerelay/SentencePieceTokenizer.kt) | Декодирование токенов из `.model` |
-| [AndroidManifest.xml](android-app/app/src/main/AndroidManifest.xml) | `minSdk 29`, разрешения `INTERNET` / `FOREGROUND_SERVICE_DATA_SYNC` / `POST_NOTIFICATIONS` |
+| [AndroidManifest.xml](android-app/app/src/main/AndroidManifest.xml) | `minSdk 24`, разрешения `INTERNET` / `FOREGROUND_SERVICE_DATA_SYNC` / `POST_NOTIFICATIONS` |
 
 Подробности по сборке и ограничениям — в [android-app/README_ANDROID.md](android-app/README_ANDROID.md).
 

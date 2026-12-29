@@ -1,4 +1,4 @@
-# GigaAM Voice (Android 10+ offline port)
+# GigaAM Voice Relay (Android 7+ offline port)
 
 Offline Android port of the GigaAM streaming recognition logic: connects to one or more TCP audio sources (raw PCM **s16le, mono, 16 kHz**, no headers — same format as this repo) and transcribes on-device using a GigaAM streaming ONNX model (no mic recording).
 
@@ -12,7 +12,7 @@ Offline Android port of the GigaAM streaming recognition logic: connects to one 
 1. Open `android-app/` in Android Studio (Giraffe+), JDK 17, Android SDK 34.
 2. Build APK: `Build > Build APK(s)`. For CLI builds, generate the wrapper once (`gradle wrapper`) and run `gradlew assembleDebug`.
 
-Min SDK 29 (Android 10) / target SDK 31, compileSdk 34.
+Min SDK 24 (Android 7) / target SDK 31, compileSdk 34.
 
 ## Export the model (one-time, on a PC)
 The app needs the **streaming ONNX** export (frontend + step graphs) plus the mel filterbank. From this repo, with the GigaAM env available:

@@ -11,9 +11,12 @@
   5. Квантует step-модель в int8 (android-app/quantize_step_onnx.py). Для onnxruntime
      нет колёс под Python > 3.14, поэтому шаг квантования при необходимости
      выполняется изолированно через uv (Python 3.12 + onnxruntime 1.32).
-  6. Собирает .gigaam-int8-android/ — 8 файлов, которые читает приложение
-     (step-модель — int8-версия).
-  7. Упаковывает gigaam-<модель>-phone-model.zip.
+  6. Консолидирует состояния step-графа в групповые тензоры
+     (android-app/consolidate_stream_states.py) — без этого процесс убивается
+     на Android 7 (переполнение JNI local reference table, лимит 512).
+  7. Собирает .gigaam-int8-android/ — 8 файлов, которые читает приложение
+     (step-модель — int8-версия, состояния консолидированы).
+  8. Упаковывает gigaam-<модель>-phone-model.zip.
 
 Запуск (из .venv проекта):
     python rebuild_phone_model.py
@@ -212,14 +215,45 @@ def quantize(work: Path, prefix: str, env: dict, quantize_python: Optional[str])
     return step_int8
 
 
-def assemble(work: Path, prefix: str, step_int8: Path) -> Path:
+def consolidate(work: Path, prefix: str) -> tuple:
+    """Консолидирует состояния кэша step-графа в групповые тензоры (Android 7).
+
+    На Android 7 (API 24) ART ограничивает JNI local reference table 512
+    записями на нативный вызов, а onnxruntime-android оборачивает каждый вход
+    и выход графа в новый Java-объект внутри одного run(): 59 входов + 58
+    выходов step-графа переполняют таблицу, и процесс убивается SIGABRT
+    («local reference table overflow»). На Android 8+ ограничения нет.
+    Скрипт объединяет 54 состояний кэша в 3 групповых тензора (по форме) —
+    численно точно (Slice/Concat). Подробности: android-app/consolidate_stream_states.py.
+    """
+    step_out = work / f"{prefix}_stream_step_consolidated.onnx"
+    manifest_out = work / f"{prefix}_streaming_consolidated.json"
+    run(
+        [
+            sys.executable,
+            ROOT / "android-app" / "consolidate_stream_states.py",
+            "--step", str(work / "step_int8.onnx"),
+            "--manifest", str(work / f"{prefix}.streaming.json"),
+            "--out-step", str(step_out),
+            "--out-manifest", str(manifest_out),
+        ],
+    )
+    return step_out, manifest_out
+
+
+def assemble(work: Path, prefix: str, step_file: Path, manifest_file: Path) -> Path:
     """Собирает .gigaam-<квант>-android/ из fp32-экспорта + int8 step-модели."""
     out = MODEL_DIR
     out.mkdir(parents=True, exist_ok=True)
     step_fp32_size = (work / f"{prefix}_stream_step.onnx").stat().st_size
     for tpl in PHONE_FILES:
         name = tpl.format(prefix=prefix)
-        src = step_int8 if name.endswith("_stream_step.onnx") else work / name
+        if name.endswith("_stream_step.onnx"):
+            src = step_file
+        elif name.endswith(".streaming.json"):
+            src = manifest_file
+        else:
+            src = work / name
         if not src.exists():
             raise SystemExit(f"Нет файла после экспорта: {src}")
         shutil.copy2(src, out / name)
@@ -280,20 +314,23 @@ def main() -> None:
     if not args.skip_clean:
         clean(work, zip_path)
 
-    print("=== 1/4. Экспорт ONNX (fp32) ===", flush=True)
+    print("=== 1/5. Экспорт ONNX (fp32) ===", flush=True)
     export(args.model, args.future_context_ms, work, env)
 
     mel_cfg = json.loads((work / "mel_config.json").read_text(encoding="utf-8"))
     prefix = mel_cfg["model_prefix"]
     print(f"Префикс файлов модели: {prefix}", flush=True)
 
-    print("=== 2/4. Квантование step-модели в int8 ===", flush=True)
+    print("=== 2/5. Квантование step-модели в int8 ===", flush=True)
     step_int8 = quantize(work, prefix, env, args.quantize_python)
 
-    print(f"=== 3/4. Сборка {MODEL_DIR.name} ===", flush=True)
-    out = assemble(work, prefix, step_int8)
+    print("=== 3/5. Консолидация состояний step-графа (Android 7) ===", flush=True)
+    step_cons, manifest_cons = consolidate(work, prefix)
 
-    print("=== 4/4. Упаковка zip ===", flush=True)
+    print(f"=== 4/5. Сборка {MODEL_DIR.name} ===", flush=True)
+    out = assemble(work, prefix, step_cons, manifest_cons)
+
+    print("=== 5/5. Упаковка zip ===", flush=True)
     pack_zip(out, zip_path)
 
     if not args.keep_work:

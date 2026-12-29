@@ -12,6 +12,7 @@ import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
@@ -86,7 +87,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.startBtn).setOnClickListener {
             loadFromPrefs()
             val i = Intent(this, RecognitionService::class.java).setAction(RecognitionService.ACTION_START)
-            startForegroundService(i)
+            ContextCompat.startForegroundService(this, i)
             service?.startAll()
         }
         findViewById<Button>(R.id.stopBtn).setOnClickListener {
@@ -102,7 +103,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val i = Intent(this, RecognitionService::class.java)
-        startForegroundService(i)
+        ContextCompat.startForegroundService(this, i)
         bindService(i, conn, Context.BIND_AUTO_CREATE)
     }
 

@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import android.os.Binder
+import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.*
@@ -29,7 +30,11 @@ class RecognitionService : Service() {
     inner class LocalBinder : Binder() { fun get(): RecognitionService = this@RecognitionService }
 
     private val binder = LocalBinder()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e ->
+            DiagLog.log("CORO-UNCAUGHT: ${Log.getStackTraceString(e)}")
+        }
+    )
 
     private val _events = MutableSharedFlow<TranscriptEvent>(extraBufferCapacity = 256)
     val events: SharedFlow<TranscriptEvent> = _events
@@ -89,6 +94,7 @@ class RecognitionService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        DiagLog.log("service onCreate")
         // Restore persisted settings so a restarted service uses the configured model/sources
         modelDirPath = Prefs.getModelPath(this)
         sources.addAll(Prefs.getSources(this))
@@ -106,6 +112,7 @@ class RecognitionService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForegroundNotif()
         val action = intent?.action
+        DiagLog.log("onStartCommand action=$action")
         when (action) {
             ACTION_START -> startAll()
             ACTION_STOP -> stopAll()
@@ -125,6 +132,7 @@ class RecognitionService : Service() {
     fun startAll() {
         if (running) return
         val sourcesSnapshot = sources.toList()
+        DiagLog.log("startAll: sources=${sourcesSnapshot.size} modelDir=${resolveModelDir().absolutePath}")
         if (sourcesSnapshot.isEmpty()) {
             emit("system", "No audio sources configured. Open Settings and add at least one host:port.", true)
             return
@@ -143,6 +151,7 @@ class RecognitionService : Service() {
     }
 
     fun stopAll() {
+        DiagLog.log("stopAll")
         running = false
         jobs.values.forEach { it.cancel() }
         jobs.clear()
@@ -211,13 +220,16 @@ class RecognitionService : Service() {
         if (jobs.containsKey(key)) return
         jobs[key] = scope.launch {
             // per-source recognizer = per-source streaming state
+            val tRec = System.nanoTime()
             val rec = try {
                 recognizers.getOrPut(key) { GigaamOnnxRecognizer(this@RecognitionService, resolveModelDir()) }
             } catch (e: Throwable) {
+                DiagLog.log("model load failed ($key): ${Log.getStackTraceString(e)}")
                 Log.e(TAG, "model load failed ($key)", e)
                 emit(key, "model load failed: ${e.message}", true)
                 return@launch
             }
+            DiagLog.log("recognizer ready ($key) in ${(System.nanoTime() - tRec) / 1_000_000}ms")
             var backoff = 1000L
             while (isActive && running) {
                 emit(key, "connecting...", false)
@@ -226,6 +238,7 @@ class RecognitionService : Service() {
                         sock.connect(InetSocketAddress(source.host, source.port), 5000)
                         sock.tcpNoDelay = true
                         backoff = 1000L
+                        DiagLog.log("connected ($key) ${source.host}:${source.port}")
                         emit(key, "connected", false)
                         readLoop(key, sock, rec)
                     }
@@ -374,13 +387,16 @@ class RecognitionService : Service() {
         }
 
         suspend fun flushUtterance() {
+            DiagLog.log("flush start ($sourceKey): utterMs=$utterMs speechMs=$speechMs rawLen=${utterance.length}")
             val tail = try {
                 synchronized(rec) { rec.flush() }
             } catch (e: Throwable) {
+                DiagLog.log("flush FAILED ($sourceKey): ${Log.getStackTraceString(e)}")
                 Log.e(TAG, "recognition error ($sourceKey) in flush", e)
                 emit("system", "recognition error ($sourceKey): ${e.message}", true)
                 ""
             }
+            DiagLog.log("flush done ($sourceKey): tailLen=${tail.length}")
             if (tail.isNotEmpty()) utterance.append(tail)
             // Stream any word(s) the flush tail may have completed. The final
             // incomplete word is intentionally NOT streamed here — it is
@@ -434,11 +450,13 @@ class RecognitionService : Service() {
             val nowMs = System.currentTimeMillis()
             if (nowMs - diagAtMs >= DIAG_INTERVAL_MS) {
                 diagAtMs = nowMs
+                val perfLine = "perf($sourceKey): proc avg=${procMsEma.toInt()}ms max=${procMsMax.toInt()}ms " +
+                    "chunks=$procChunks backlog≈${backlogMs}ms | ${rec.takePerf()}" +
+                    if (dropping) " DROPPING" else ""
+                DiagLog.log(perfLine)
                 Log.i(
                     TAG,
-                    "perf($sourceKey): proc avg=${procMsEma.toInt()}ms max=${procMsMax.toInt()}ms " +
-                        "chunks=$procChunks backlog≈${backlogMs}ms | ${rec.takePerf()}" +
-                        if (dropping) " DROPPING" else ""
+                    perfLine
                 )
                 procMsEma = 0.0; procMsMax = 0.0; procChunks = 0
             }
@@ -493,6 +511,7 @@ class RecognitionService : Service() {
             }
         }
         // socket closed
+        DiagLog.log("socket closed ($sourceKey): speechMs=$speechMs rawLen=${utterance.length}")
         if (speechMs > 0 || utterance.isNotEmpty()) {
             flushUtterance()
         } else {
@@ -546,8 +565,10 @@ class RecognitionService : Service() {
 
     private fun startForegroundNotif() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val ch = NotificationChannel(CH_ID, "GigaAM Voice Relay", NotificationManager.IMPORTANCE_LOW)
-        nm.createNotificationChannel(ch)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel(CH_ID, "GigaAM Voice Relay", NotificationManager.IMPORTANCE_LOW)
+            nm.createNotificationChannel(ch)
+        }
         startForeground(1, buildNotif("Idle"))
     }
 

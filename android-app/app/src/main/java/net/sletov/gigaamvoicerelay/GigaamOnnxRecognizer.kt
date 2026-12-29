@@ -34,6 +34,9 @@ class GigaamOnnxRecognizer(
 ) : AutoCloseable {
     private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
     // Big streaming graphs (frontend/step): parallel intra-op threads help.
+    // Measured on Exynos 8890 (big.LITTLE 4x Mongoose + 4x A53): 4 threads
+    // beat 8 (run 642ms vs 1500ms/step) — A53 workers gate the parallel
+    // region, and with 4 the scheduler keeps them on the big cluster.
     private val opts: OrtSession.SessionOptions = OrtSession.SessionOptions().apply {
         setIntraOpNumThreads(4)
         setInterOpNumThreads(1)
@@ -63,6 +66,7 @@ class GigaamOnnxRecognizer(
     private var melNs = 0L
     private var frontNs = 0L
     private var stepNs = 0L
+    private var stepRunNs = 0L // pure ORT run inside the step phase (excl. tensor copies)
     private var decodeNs = 0L
     private var stepCount = 0L
 
@@ -176,9 +180,11 @@ class GigaamOnnxRecognizer(
      * steps. Consumed by the read loop's periodic diagnostics line.
      */
     fun takePerf(): String {
-        val s = "mel=${melNs / 1_000_000}us front=${frontNs / 1_000_000}us " +
-            "step=${stepNs / 1_000_000}us decode=${decodeNs / 1_000_000}us steps=$stepCount"
-        melNs = 0; frontNs = 0; stepNs = 0; decodeNs = 0; stepCount = 0
+        // ns / 1_000_000 = milliseconds (the old "us" label was wrong by 1000x)
+        val s = "mel=${melNs / 1_000_000}ms front=${frontNs / 1_000_000}ms " +
+            "step=${stepNs / 1_000_000}ms(run=${stepRunNs / 1_000_000}ms) " +
+            "decode=${decodeNs / 1_000_000}ms steps=$stepCount"
+        melNs = 0; frontNs = 0; stepNs = 0; stepRunNs = 0; decodeNs = 0; stepCount = 0
         return s
     }
 
@@ -201,6 +207,40 @@ class GigaamOnnxRecognizer(
     @Synchronized
     fun acceptAudio(audio: FloatArray): String {
         if (audio.isEmpty()) return ""
+        // perf-diag: per-chunk wall-clock vs sum of phase timers + heap delta,
+        // to locate non-ORT time (GC / tensor copies) on slow devices.
+        val tWall = System.nanoTime()
+        val m0 = melNs; val f0 = frontNs; val s0 = stepNs; val d0 = decodeNs; val c0 = stepCount
+        val rt = Runtime.getRuntime()
+        val heap0 = rt.totalMemory() - rt.freeMemory()
+        val result = acceptAudioInner(audio)
+        val wallNs = System.nanoTime() - tWall
+        val dSteps = stepCount - c0
+        if (dSteps > 0) {
+            val heap1 = rt.totalMemory() - rt.freeMemory()
+            val partsNs = (melNs - m0) + (frontNs - f0) + (stepNs - s0) + (decodeNs - d0)
+            // NOTE: the whole concatenation must be wrapped in parentheses —
+            // `.format` binds tighter than `+`, so without them it would apply
+            // to the second literal only and throw IllegalFormatConversionException.
+            DiagLog.log(
+                ("chunk: wall=%.1fms mel=%.2f front=%.2f step=%.2f decode=%.2f " +
+                    "gap=%.1fms steps=%d heap=%dK->%dK").format(
+                    wallNs / 1_000_000.0,
+                    (melNs - m0) / 1_000_000.0,
+                    (frontNs - f0) / 1_000_000.0,
+                    (stepNs - s0) / 1_000_000.0,
+                    (decodeNs - d0) / 1_000_000.0,
+                    (wallNs - partsNs) / 1_000_000.0,
+                    dSteps,
+                    heap0 / 1024,
+                    heap1 / 1024,
+                )
+            )
+        }
+        return result
+    }
+
+    private fun acceptAudioInner(audio: FloatArray): String {
         pendingSamples = concat(pendingSamples, audio)
         // GigaAMStreaming._features(): consume only samples belonging to complete mel frames
         val count = if (pendingSamples.size >= mel.nFft)
@@ -220,12 +260,14 @@ class GigaamOnnxRecognizer(
     /** Finalize the current utterance, publish remaining text and reset streaming state. */
     @Synchronized
     fun flush(): String {
+        DiagLog.vlog("rec.flush: pending=${pendingSamples.size}")
         if (pendingSamples.isNotEmpty()) {
             val feats = mel.extract(pendingSamples)
             pendingSamples = FloatArray(0)
             if (feats.isNotEmpty() && feats[0].isNotEmpty()) appendFeatures(feats)
         }
         val text = drainReady(final = true)
+        DiagLog.vlog("rec.flush: drained, textLen=${text.length}")
         resetState()
         return text
     }
@@ -285,6 +327,7 @@ class GigaamOnnxRecognizer(
 
     /** Run frontend.onnx + step.onnx on one mel chunk and decode new RNNT tokens. */
     private fun runStep(melChunk: Array<FloatArray>, melFrames: Int, actualFrames: Int): String {
+        DiagLog.vlog("runStep: melFrames=$melFrames actual=$actualFrames")
         val resources = Resources()
         try {
             val nMels = mel.nMels
@@ -302,9 +345,11 @@ class GigaamOnnxRecognizer(
             fValues.add(features)
             fValues.add(melLengths)
             for (st in frontStates) fValues.add(resources.keep(st.toTensor(env)))
+            DiagLog.vlog("runStep: frontend run")
             val fRes = resources.keep(runOrdered(frontendSession, frontendInNames, fValues))
             val fOut = orderedValues(frontendOutNames, fRes)
             frontNs += System.nanoTime() - tFront
+            DiagLog.vlog("runStep: frontend done")
             check(fOut.size >= 2 + frontStates.size) { "Unexpected frontend outputs: ${fOut.size}" }
             val preEncoded = floatLike(fOut[0] as OnnxTensor)
             val encLengths = resources.keep(longTensor(longArrayFrom(fOut[1] as OnnxTensor)))
@@ -322,23 +367,51 @@ class GigaamOnnxRecognizer(
             sValues.add(resources.keep(longTensor(longArrayOf(position))))
             sValues.add(resources.keep(longTensor(longArrayOf(valid))))
             for (st in encStates) sValues.add(resources.keep(st.toTensor(env)))
+            DiagLog.vlog("runStep: step run")
+            val tRun = System.nanoTime()
             val sRes = resources.keep(runOrdered(stepSession, stepInNames, sValues))
             val sOut = orderedValues(stepOutNames, sRes)
-            stepNs += System.nanoTime() - tStep
+            stepRunNs += System.nanoTime() - tRun
             check(sOut.size >= 4 + encStates.size) { "Unexpected step outputs: ${sOut.size}" }
 
             val encoded = floatLike(sOut[0] as OnnxTensor) // [1, encoderDim, T]
             val validFrames = (sOut[1] as OnnxTensor).longBuffer.get(0).toInt()
             position = (sOut[2] as OnnxTensor).longBuffer.get(0)
             valid = (sOut[3] as OnnxTensor).longBuffer.get(0)
-            encStates = sOut.drop(4).map { floatLike(it as OnnxTensor) }
+            // Reuse the state FloatArray buffers across steps instead of
+            // allocating fresh ones: the consolidated step graph moves ~4MB of
+            // cache per run, and that per-step churn triggers expensive GC on
+            // low-memory devices (MEIZU/Android 7). Shapes are stable at
+            // runtime; a size mismatch falls back to a fresh allocation.
+            val stepOuts = sOut.drop(4)
+            val oldEnc = encStates
+            encStates = if (stepOuts.size == oldEnc.size) {
+                stepOuts.mapIndexed { i, v ->
+                    val t = v as OnnxTensor
+                    val info = t.info as TensorInfo
+                    val cur = oldEnc[i]
+                    if (cur.data.size == info.numElements.toInt()) {
+                        t.floatBuffer.get(cur.data)
+                        OrtTensorLike(info.shape.copyOf(), cur.data)
+                    } else {
+                        floatLike(t)
+                    }
+                }
+            } else {
+                stepOuts.map { floatLike(it as OnnxTensor) }
+            }
+            // step phase = input tensor copies + ORT run + output copies
+            stepNs += System.nanoTime() - tStep
+            DiagLog.vlog("runStep: step done valid=$validFrames pos=$position")
 
             val tEnc = minOf(encoded.depth(), maxOf(0, validFrames))
             if (tEnc <= 0) return ""
             val tDecode = System.nanoTime()
+            DiagLog.vlog("runStep: decode start tEnc=$tEnc d=${encoded.channels()}")
             val text = decodeRnntGreedy(resources, encoded.data, encoded.channels(), tEnc)
             decodeNs += System.nanoTime() - tDecode
             stepCount++
+            DiagLog.vlog("runStep done: tEnc=$tEnc textLen=${text.length}")
             return text
         } finally {
             resources.close()

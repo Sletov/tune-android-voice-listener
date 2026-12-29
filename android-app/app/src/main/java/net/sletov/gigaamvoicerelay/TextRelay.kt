@@ -155,8 +155,10 @@ class TextRelay(
         thread(name = "gigaam-stop-server", isDaemon = true) {
             try {
                 server.start()
+                DiagLog.log("stop callback server listening on port $port")
                 Log.i(TAG, "stop callback server listening on port $port")
             } catch (e: Throwable) {
+                DiagLog.log("stop callback server failed: ${Log.getStackTraceString(e)}")
                 Log.e(TAG, "stop callback server failed", e)
                 onStatus("stop callback server failed: ${e.message}")
                 stopServerRunning.set(false)
@@ -988,9 +990,11 @@ class StopCallbackServer(
         serverSocket = ss
         running = true
         acceptThread = thread(name = "gigaam-stop-callback", isDaemon = true) {
+            DiagLog.vlog("stop-callback accept loop started (port $port)")
             while (running && !ss.isClosed) {
                 try {
                     val sock = ss.accept()
+                    DiagLog.vlog("stop-callback connection accepted")
                     thread(name = "gigaam-stop-conn", isDaemon = true) { handle(sock) }
                 } catch (_: Throwable) {
                     // socket closed or accept error: exit loop
