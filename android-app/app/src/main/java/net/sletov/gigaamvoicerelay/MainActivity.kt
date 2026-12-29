@@ -13,6 +13,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
@@ -164,6 +165,13 @@ class MainActivity : AppCompatActivity() {
             }
         } else {
             buf.append(ev.text)
+            // Status updates (connecting/disconnected/…) land in the same buffer
+            // as speech partials; cap it so a source that never finalizes (e.g.
+            // a dead host retrying forever) cannot grow the transcript without
+            // bound. The tail is kept: it holds the most recent status/partial.
+            if (buf.length > MAX_LIVE_BUFFER_CHARS) {
+                buf.delete(0, buf.length - MAX_LIVE_BUFFER_CHARS)
+            }
             val live = buf.toString().trim()
             if (live.isNotEmpty()) latestText.text = "[${ev.source}] $live"
             scheduleRender()
@@ -208,9 +216,34 @@ class MainActivity : AppCompatActivity() {
             val t = buf.toString()
             if (t.isNotBlank()) sb.append('[').append(src).append("] ").append(t).append(" …\n")
         }
+        // Remember where the reader is BEFORE the text is replaced: a new line
+        // must not move the view. Follow along only when already pinned near
+        // the bottom; otherwise the exact scroll position is restored after the
+        // new layout pass.
+        val stickToBottom = isPinnedToBottom()
+        val prevScrollY = scroll.scrollY
         transcript.text = sb.toString()
-        scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+        // doOnPreDraw runs after the layout pass for the new text. A plain
+        // post() can run earlier and would pin to the stale (shorter) content
+        // height, leaving the view short of the bottom — which reads as the
+        // log jumping when a line is added.
+        scroll.doOnPreDraw {
+            if (stickToBottom) {
+                scroll.fullScroll(ScrollView.FOCUS_DOWN)
+            } else {
+                scroll.scrollTo(0, prevScrollY.coerceIn(0, maxScrollY()))
+            }
+        }
     }
+
+    /** Largest valid scrollY for the transcript viewport (0 when it all fits). */
+    private fun maxScrollY(): Int =
+        (transcript.height + scroll.paddingTop + scroll.paddingBottom - scroll.height)
+            .coerceAtLeast(0)
+
+    /** True when the viewport sits at (or within a snap tolerance of) the bottom. */
+    private fun isPinnedToBottom(): Boolean =
+        scroll.scrollY >= maxScrollY() - bottomSnapTolerancePx
 
     override fun onDestroy() {
         observeJob?.cancel()
@@ -222,5 +255,13 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val MAX_HISTORY_LINES = 500
         private const val RENDER_THROTTLE_MS = 120L
+        // Per-source live buffer cap (chars): bounds the transcript even when a
+        // source only emits status updates and never finalizes a line.
+        private const val MAX_LIVE_BUFFER_CHARS = 4000
+    }
+
+    /** How close to the bottom (px) still counts as "following" the log. */
+    private val bottomSnapTolerancePx by lazy {
+        (16 * resources.displayMetrics.density).toInt()
     }
 }
