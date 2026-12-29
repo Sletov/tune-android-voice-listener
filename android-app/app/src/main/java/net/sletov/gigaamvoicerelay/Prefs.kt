@@ -12,6 +12,90 @@ object Prefs {
     private const val KEY_SILENCE_PAUSE_MS = "silence_pause_ms"
     private const val KEY_TEXT_SERVERS = "text_servers_json"
     private const val KEY_USE_PHONE_MIC = "use_phone_mic"
+    private const val KEY_APP_MODE = "app_mode"
+    private const val KEY_LISTEN_AUDIO_PORT = "listen_audio_port"
+    private const val KEY_LISTEN_HTTP_PORT = "listen_http_port"
+    private const val KEY_VOLUME_LEVEL = "volume_level"
+
+    /**
+     * Operating mode. The app runs in exactly one mode at a time:
+     *  - [RELAY]: the model transcribes audio from sources and streams text to
+     *    relay servers (the classic behavior);
+     *  - [LISTENING]: the model is NOT used; the phone microphone is streamed
+     *    raw to TCP receivers, with a small HTTP API for /stop and /error.
+     * Selected in Settings; switching restarts the service.
+     */
+    enum class AppMode { RELAY, LISTENING }
+
+    /** Default mode: relay (processing). */
+    val DEFAULT_APP_MODE = AppMode.RELAY
+
+    fun getAppMode(context: Context): AppMode {
+        val sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        val name = sp.getString(KEY_APP_MODE, null) ?: return DEFAULT_APP_MODE
+        return try {
+            AppMode.valueOf(name)
+        } catch (_: Throwable) {
+            DEFAULT_APP_MODE
+        }
+    }
+
+    fun setAppMode(context: Context, mode: AppMode) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            .edit().putString(KEY_APP_MODE, mode.name).apply()
+    }
+
+    /**
+     * Listening mode: TCP port on which the captured microphone audio is
+     * streamed to receivers (raw 16 kHz mono s16le PCM). Receivers connect
+     * themselves. Defaults to 6001.
+     */
+    const val DEFAULT_LISTEN_AUDIO_PORT = 6001
+
+    fun getListenAudioPort(context: Context): Int {
+        val sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        val v = sp.getInt(KEY_LISTEN_AUDIO_PORT, DEFAULT_LISTEN_AUDIO_PORT)
+        return if (v in 1..65535) v else DEFAULT_LISTEN_AUDIO_PORT
+    }
+
+    fun setListenAudioPort(context: Context, port: Int) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            .edit().putInt(KEY_LISTEN_AUDIO_PORT, port).apply()
+    }
+
+    /**
+     * Listening mode: TCP port on which the app listens for HTTP API requests
+     * (POST /stop, POST /error). Defaults to 8081.
+     */
+    const val DEFAULT_LISTEN_HTTP_PORT = 8081
+
+    fun getListenHttpPort(context: Context): Int {
+        val sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        val v = sp.getInt(KEY_LISTEN_HTTP_PORT, DEFAULT_LISTEN_HTTP_PORT)
+        return if (v in 1..65535) v else DEFAULT_LISTEN_HTTP_PORT
+    }
+
+    fun setListenHttpPort(context: Context, port: Int) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            .edit().putInt(KEY_LISTEN_HTTP_PORT, port).apply()
+    }
+
+    /**
+     * Playback volume level (0.05..1.0) for sounds the app generates:
+     * "dialogue finished" and "error" tones in listening mode. Default 1.0.
+     */
+    const val DEFAULT_VOLUME_LEVEL = 1.0
+
+    fun getVolumeLevel(context: Context): Double {
+        val sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        val v = sp.getFloat(KEY_VOLUME_LEVEL, DEFAULT_VOLUME_LEVEL.toFloat()).toDouble()
+        return if (v in 0.05..1.0) v else DEFAULT_VOLUME_LEVEL
+    }
+
+    fun setVolumeLevel(context: Context, level: Double) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            .edit().putFloat(KEY_VOLUME_LEVEL, level.toFloat()).apply()
+    }
 
     /** Default silence pause (ms) after which an utterance line is closed. */
     const val DEFAULT_SILENCE_PAUSE_MS = 800
@@ -122,7 +206,11 @@ object Prefs {
                 val o = arr.getJSONObject(i)
                 val host = o.optString("host", "").trim()
                 val port = o.optInt("port", 6000)
-                if (host.isNotEmpty()) out.add(AudioSource(host, port))
+                val ctrlHost = o.optString("controlHost", "").trim().ifEmpty { null }
+                val ctrlPort = o.optInt("controlPort", 0).takeIf { it in 1..65535 }
+                if (host.isNotEmpty()) {
+                    out.add(AudioSource(host, port, ctrlHost, ctrlPort))
+                }
             }
         } catch (_: Throwable) {
             // fallback: legacy "host:port" lines
@@ -144,6 +232,10 @@ object Prefs {
             val o = JSONObject()
             o.put("host", s.host)
             o.put("port", s.port)
+            if (s.hasControl()) {
+                o.put("controlHost", s.controlHost)
+                o.put("controlPort", s.controlPort)
+            }
             arr.put(o)
         }
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)

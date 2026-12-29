@@ -11,11 +11,14 @@ import android.os.Bundle
 import android.os.IBinder
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.view.View
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ListView
+import android.widget.Spinner
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -41,6 +44,14 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var endDialogueTimeoutInput: EditText
     private lateinit var stopPortInput: EditText
     private lateinit var micCheckBox: CheckBox
+    private lateinit var modeSpinner: Spinner
+    private lateinit var volumeLevelInput: EditText
+    private lateinit var sourceControlHostInput: EditText
+    private lateinit var sourceControlPortInput: EditText
+    private lateinit var listenAudioPortInput: EditText
+    private lateinit var listenHttpPortInput: EditText
+    private lateinit var relaySettingsGroup: View
+    private lateinit var listeningSettingsGroup: View
     private lateinit var list: ListView
     private lateinit var adapter: ArrayAdapter<String>
     private val sourceItems = ArrayList<String>()
@@ -55,10 +66,11 @@ class SettingsActivity : AppCompatActivity() {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             service = (binder as RecognitionService.LocalBinder).get()
             bound = true
-            // The service may have been created before the mic toggle was
-            // changed (its bind was still pending); sync the persisted state
-            // so the service field never diverges from Prefs.
+            // The service may have been created before the mic toggle / mode
+            // was changed (its bind was still pending); sync the persisted
+            // state so the service field never diverges from Prefs.
             service?.applyPhoneMic(Prefs.getUsePhoneMic(this@SettingsActivity))
+            service?.applyAppMode(Prefs.getAppMode(this@SettingsActivity))
         }
         override fun onServiceDisconnected(name: ComponentName?) { bound = false; service = null }
     }
@@ -84,6 +96,17 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * RECORD_AUDIO request launched when the user switches to listening mode
+     * (the mode streams the phone microphone). The result only informs the
+     * user; the service re-checks the permission when Start is pressed.
+     */
+    private val listenPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) {
+            Toast.makeText(this, "Microphone permission is required for listening mode", Toast.LENGTH_LONG).show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
@@ -100,13 +123,49 @@ class SettingsActivity : AppCompatActivity() {
         endDialogueTimeoutInput = findViewById(R.id.endDialogueTimeoutInput)
         stopPortInput = findViewById(R.id.stopPortInput)
         micCheckBox = findViewById(R.id.usePhoneMicCheck)
+        modeSpinner = findViewById(R.id.modeSpinner)
+        volumeLevelInput = findViewById(R.id.volumeLevelInput)
+        sourceControlHostInput = findViewById(R.id.sourceControlHostInput)
+        sourceControlPortInput = findViewById(R.id.sourceControlPortInput)
+        listenAudioPortInput = findViewById(R.id.listenAudioPortInput)
+        listenHttpPortInput = findViewById(R.id.listenHttpPortInput)
+        relaySettingsGroup = findViewById(R.id.relaySettingsGroup)
+        listeningSettingsGroup = findViewById(R.id.listeningSettingsGroup)
         serverList = findViewById(R.id.settingsServersList)
 
         modelPathInput.setText(Prefs.getModelPath(this))
         silencePauseInput.setText(Prefs.getSilencePauseMs(this).toString())
         endDialogueTimeoutInput.setText(Prefs.getEndDialogueTimeoutS(this).toString())
         stopPortInput.setText(Prefs.getStopCallbackPort(this).toString())
+        volumeLevelInput.setText(Prefs.getVolumeLevel(this).toString())
+        listenAudioPortInput.setText(Prefs.getListenAudioPort(this).toString())
+        listenHttpPortInput.setText(Prefs.getListenHttpPort(this).toString())
         micCheckBox.isChecked = Prefs.getUsePhoneMic(this)
+
+        // Operating mode selector: the app runs in exactly one mode at a time.
+        val modeNames = listOf("Listening (mic → TCP stream, no model)", "Relay (model → text servers)")
+        val modeAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, modeNames)
+        modeAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        modeSpinner.adapter = modeAdapter
+        val initialMode = Prefs.getAppMode(this)
+        modeSpinner.setSelection(if (initialMode == Prefs.AppMode.LISTENING) 0 else 1)
+        modeSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val mode = if (position == 0) Prefs.AppMode.LISTENING else Prefs.AppMode.RELAY
+                showModeSections(mode)
+                if (mode != Prefs.getAppMode(this@SettingsActivity)) {
+                    Prefs.setAppMode(this@SettingsActivity, mode)
+                    service?.applyAppMode(mode)
+                    if (mode == Prefs.AppMode.LISTENING && !hasRecordAudioPermission()) {
+                        listenPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                }
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        showModeSections(initialMode)
+
         micCheckBox.setOnClickListener {
             val want = micCheckBox.isChecked
             if (want && !hasRecordAudioPermission()) {
@@ -152,6 +211,9 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<Button>(R.id.addSourceBtn).setOnClickListener {
             val host = hostInput.text.toString().trim()
             val port = portInput.text.toString().trim().toIntOrNull()
+            val ctrlHost = sourceControlHostInput.text.toString().trim()
+            val ctrlText = sourceControlPortInput.text.toString().trim()
+            val controlPort = if (ctrlText.isEmpty()) null else ctrlText.toIntOrNull()
             if (host.isEmpty()) {
                 Toast.makeText(this, "Enter host", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
@@ -160,13 +222,29 @@ class SettingsActivity : AppCompatActivity() {
                 Toast.makeText(this, "Enter a valid port (1-65535)", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            val key = "$host:$port"
-            if (!sourceItems.contains(key)) {
-                sourceItems.add(key)
-                adapter.notifyDataSetChanged()
-                persistSources() // keep the list even if Settings is closed without Save
+            // control endpoint is optional, but host and port go together
+            if (ctrlHost.isEmpty() != (controlPort == null)) {
+                Toast.makeText(this, "Control endpoint needs both host and port (or neither)", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
             }
+            if (controlPort != null && controlPort !in 1..65535) {
+                Toast.makeText(this, "Control port must be 1-65535", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val key = "$host:$port"
+            val display = if (controlPort != null) "$key -> $ctrlHost:$controlPort" else key
+            // replace an existing entry for the same host:port (control endpoint may change)
+            val existing = sourceItems.indexOfFirst { it == key || it.startsWith("$key -> ") }
+            if (existing >= 0) {
+                sourceItems[existing] = display
+            } else {
+                sourceItems.add(display)
+            }
+            adapter.notifyDataSetChanged()
+            persistSources() // keep the list even if Settings is closed without Save
             hostInput.setText("")
+            sourceControlHostInput.setText("")
+            sourceControlPortInput.setText("")
         }
 
         list.setOnItemClickListener { _, _, pos, _ ->
@@ -252,16 +330,36 @@ class SettingsActivity : AppCompatActivity() {
                 Toast.makeText(this, "Enter stop callback port (1-65535)", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
+            val volumeLevel = volumeLevelInput.text.toString().trim().toDoubleOrNull()
+            if (volumeLevel == null || volumeLevel !in 0.05..1.0) {
+                Toast.makeText(this, "Enter volume level (0.05-1.0)", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val listenAudioPort = listenAudioPortInput.text.toString().trim().toIntOrNull()
+            if (listenAudioPort == null || listenAudioPort !in 1..65535) {
+                Toast.makeText(this, "Enter audio stream port (1-65535)", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val listenHttpPort = listenHttpPortInput.text.toString().trim().toIntOrNull()
+            if (listenHttpPort == null || listenHttpPort !in 1..65535) {
+                Toast.makeText(this, "Enter HTTP API port (1-65535)", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
             Prefs.setModelPath(this, modelPath)
             Prefs.saveSources(this, sources)
             Prefs.setSilencePauseMs(this, silencePause)
             Prefs.setEndDialogueTimeoutS(this, endDialogueTimeout)
             Prefs.setStopCallbackPort(this, stopPort)
+            Prefs.setVolumeLevel(this, volumeLevel)
+            Prefs.setListenAudioPort(this, listenAudioPort)
+            Prefs.setListenHttpPort(this, listenHttpPort)
             Prefs.saveTextServers(this, serverItems)
             Prefs.setUsePhoneMic(this, micCheckBox.isChecked)
             service?.applySilenceSettings(silencePause)
             service?.applyEndDialogueTimeout(endDialogueTimeout)
             service?.applyStopCallbackPort(stopPort)
+            service?.applyVolumeLevel(volumeLevel)
+            service?.applyListenPorts(listenAudioPort, listenHttpPort)
             service?.applyTextServers(serverItems)
             service?.applyPhoneMic(micCheckBox.isChecked)
             service?.applySettings(sources, modelPath)
@@ -282,13 +380,29 @@ class SettingsActivity : AppCompatActivity() {
         service?.applyTextServers(serverItems)
     }
 
-    /** Parse current list entries ("host:port") into AudioSource objects. */
+    /**
+     * Parse current list entries into AudioSource objects. Accepted formats:
+     * "host:port" and "host:port -> ctrlHost:ctrlPort" (control endpoint
+     * optional).
+     */
     private fun parseSourceItems(): List<AudioSource> = sourceItems.mapNotNull {
-        val idx = it.lastIndexOf(':')
-        if (idx <= 0) return@mapNotNull null
-        val h = it.substring(0, idx).trim()
-        val p = it.substring(idx + 1).trim().toIntOrNull() ?: return@mapNotNull null
-        if (h.isEmpty() || p !in 1..65535) null else AudioSource(h, p)
+        val (audioPart, ctrlPart) = if (it.contains(" -> ")) {
+            it.substringBefore(" -> ").trim() to it.substringAfter(" -> ").trim()
+        } else {
+            it.trim() to null
+        }
+        val ap = audioPart.split(':')
+        if (ap.size != 2) return@mapNotNull null
+        val h = ap[0].trim()
+        val p = ap[1].trim().toIntOrNull() ?: return@mapNotNull null
+        if (h.isEmpty() || p !in 1..65535) return@mapNotNull null
+        if (ctrlPart == null) return@mapNotNull AudioSource(h, p)
+        val cp = ctrlPart.split(':')
+        if (cp.size != 2) return@mapNotNull null
+        val ch = cp[0].trim()
+        val cport = cp[1].trim().toIntOrNull() ?: return@mapNotNull null
+        if (ch.isEmpty() || cport !in 1..65535) return@mapNotNull null
+        AudioSource(h, p, ch, cport)
     }
 
     /** Persist sources immediately and apply them to a bound service. */
@@ -399,11 +513,14 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
-        // Persist the dialogue timeout and the stop-callback port immediately
-        // (like the source/server lists), so they are not lost when Settings
-        // is closed without Save.
+        // Persist the dialogue timeout, the stop-callback port, the volume
+        // level and the listening-mode ports immediately (like the source/
+        // server lists), so they are not lost when Settings is closed
+        // without Save.
         persistEndDialogueTimeout()
         persistStopCallbackPort()
+        persistVolumeLevel()
+        persistListenPorts()
         super.onPause()
     }
 
@@ -421,6 +538,30 @@ class SettingsActivity : AppCompatActivity() {
         if (v !in 1..65535) return
         Prefs.setStopCallbackPort(this, v)
         service?.applyStopCallbackPort(v)
+    }
+
+    /** Persists the volume-level field if it holds a valid value. */
+    private fun persistVolumeLevel() {
+        val v = volumeLevelInput.text.toString().trim().toDoubleOrNull() ?: return
+        if (v !in 0.05..1.0) return
+        Prefs.setVolumeLevel(this, v)
+        service?.applyVolumeLevel(v)
+    }
+
+    /** Persists the listening-mode ports if both hold valid values. */
+    private fun persistListenPorts() {
+        val audio = listenAudioPortInput.text.toString().trim().toIntOrNull() ?: return
+        val http = listenHttpPortInput.text.toString().trim().toIntOrNull() ?: return
+        if (audio !in 1..65535 || http !in 1..65535) return
+        Prefs.setListenAudioPort(this, audio)
+        Prefs.setListenHttpPort(this, http)
+        service?.applyListenPorts(audio, http)
+    }
+
+    /** Show only the settings sections that belong to the selected mode. */
+    private fun showModeSections(mode: Prefs.AppMode) {
+        relaySettingsGroup.visibility = if (mode == Prefs.AppMode.RELAY) View.VISIBLE else View.GONE
+        listeningSettingsGroup.visibility = if (mode == Prefs.AppMode.LISTENING) View.VISIBLE else View.GONE
     }
 
     private fun hasRecordAudioPermission(): Boolean =

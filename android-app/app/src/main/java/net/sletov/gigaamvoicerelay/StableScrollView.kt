@@ -1,6 +1,7 @@
 package net.sletov.gigaamvoicerelay
 
 import android.content.Context
+import android.os.Build
 import android.util.AttributeSet
 import android.view.View
 import android.widget.ScrollView
@@ -25,7 +26,11 @@ class StableScrollView @JvmOverloads constructor(
 ) : ScrollView(context, attrs) {
 
     override fun requestChildFocus(child: View?, focused: View?) {
-        if (focused != null && focused.revealOnFocusHint && focused.height >= height) {
+        // revealOnFocusHint (getter/setter) only exists on API 26+ (minSdk 24);
+        // on older releases the reveal-scroll paths it guards do not exist.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            focused != null && focused.revealOnFocusHint && focused.height >= height
+        ) {
             // Temporarily clear the hint so super() does its focus
             // bookkeeping without starting a reveal scroll.
             focused.revealOnFocusHint = false

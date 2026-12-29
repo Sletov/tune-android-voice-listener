@@ -1,12 +1,28 @@
 package net.sletov.gigaamvoicerelay
 
+/**
+ * A TCP audio source (raw PCM s16le mono 16 kHz pushed by a remote host).
+ *
+ * Optionally a control endpoint ([controlHost]:[controlPort]) can be
+ * configured: when set, the app forwards API requests received for the
+ * dialogue this source feeds to `http://controlHost:controlPort/stop` and
+ * `.../error` (POST), so the control host can react to dialogue events.
+ */
 data class AudioSource(
     val host: String,
     val port: Int,
+    val controlHost: String? = null,
+    val controlPort: Int? = null,
     val enabled: Boolean = true
 ) {
     fun key() = "$host:$port"
-    override fun toString(): String = key()
+
+    /** True when a control endpoint (host+port) is configured. */
+    fun hasControl() = !controlHost.isNullOrBlank() && controlPort != null
+
+    /** Settings-list display: "host:port" or "host:port -> ctrlHost:ctrlPort". */
+    override fun toString(): String =
+        if (hasControl()) "$host:$port -> $controlHost:$controlPort" else key()
 }
 
 data class TranscriptEvent(

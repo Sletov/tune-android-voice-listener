@@ -67,7 +67,22 @@ import kotlin.math.sin
  */
 class TextRelay(
     private val onStatus: (String) -> Unit = {},
+    /**
+     * Notified when an inbound API request (/stop, /error) must be forwarded
+     * to the source host that feeds the active dialogue. Arguments: the
+     * source key ("host:port") and the endpoint ("stop" or "error"). The
+     * callback owner (RecognitionService) maps the key to the source's
+     * configured control port and performs the POST. Null = no forwarding.
+     */
+    private val onSourceControl: ((String, String) -> Unit)? = null,
 ) {
+    /** Playback volume for the generated signals (0.05..1.0), changeable live. */
+    @Volatile private var volumeLevel: Double = 1.0
+
+    fun setVolumeLevel(level: Double) {
+        volumeLevel = level.coerceIn(0.05, 1.0)
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile private var servers: List<TextServer> = emptyList()
@@ -75,7 +90,10 @@ class TextRelay(
     /** Currently active dialogue, if any. Only one at a time (no other code words fire). */
     @Volatile private var activeDialogue: ActiveDialogue? = null
 
-    private data class ActiveDialogue(val server: TextServer, val dialogueId: String)
+    /** [sourceKey] identifies the audio source ("host:port" or "mic") whose
+     *  recognized speech started this dialogue; used to forward inbound
+     *  /stop and /error API requests to the source's control port. */
+    private data class ActiveDialogue(val server: TextServer, val dialogueId: String, val sourceKey: String? = null)
 
     // Idle-timeout for the active dialogue: if no new text arrives within
     // endDialogueTimeoutMs (and the server does not send POST /stop), the
@@ -89,16 +107,17 @@ class TextRelay(
     private var consumerJob: Job? = null
 
     /** Queue entry: a finalized line (with the number of leading chars already
-     *  streamed word-by-word) or a batch of streaming words. */
+     *  streamed word-by-word) or a batch of streaming words. [sourceKey] on a
+     *  line identifies the audio source it came from (dialogue bookkeeping). */
     private sealed class RelayItem {
-        class Line(val text: String, val sent: Int) : RelayItem()
+        class Line(val text: String, val sent: Int, val sourceKey: String? = null) : RelayItem()
         class Words(val text: String) : RelayItem()
     }
 
     // /start fired immediately when a code word was recognized in the streaming
     // text (see checkStream). The finalized line that contained the code word
     // is relayed once this start completes. Guarded by startLock.
-    private class PendingStart(val server: TextServer, val result: Deferred<String?>)
+    private class PendingStart(val server: TextServer, val sourceKey: String?, val result: Deferred<String?>)
     private val startLock = Any()
     @Volatile private var pendingStart: PendingStart? = null
 
@@ -135,7 +154,7 @@ class TextRelay(
                 for (item in lineQueue) {
                     try {
                         when (item) {
-                            is RelayItem.Line -> processLine(item.text, item.sent)
+                            is RelayItem.Line -> processLine(item.text, item.sent, item.sourceKey)
                             is RelayItem.Words -> processStreamWords(item.text)
                         }
                     } catch (e: Throwable) {
@@ -146,11 +165,12 @@ class TextRelay(
         }
     }
 
-    /** Start listening for POST /stop callbacks on the configured port. */
+    /** Start listening for POST /stop and POST /error callbacks on the
+     *  configured port. */
     fun startStopServer() {
         if (!stopServerRunning.compareAndSet(false, true)) return
         val port = stopCallbackPort
-        val server = StopCallbackServer(port) { dialogueId -> handleStopCallback(dialogueId) }
+        val server = StopCallbackServer(port, { dialogueId -> handleStopCallback(dialogueId) }, { handleErrorCallback() })
         stopServer = server
         thread(name = "gigaam-stop-server", isDaemon = true) {
             try {
@@ -208,8 +228,10 @@ class TextRelay(
      *  the remaining tail is sent to the server, so no word is delivered
      *  twice. The tail always carries the phrase-end marker (final=1) so
      *  the server can evaluate the accumulated phrase — even when the whole
-     *  line was already streamed (empty tail). */
-    fun onText(line: String, streamedChars: Int = 0) {
+     *  line was already streamed (empty tail). [sourceKey] identifies the
+     *  audio source the line came from (dialogue bookkeeping: inbound /stop
+     *  and /error are forwarded to its control port). */
+    fun onText(line: String, streamedChars: Int = 0, sourceKey: String? = null) {
         val text = line.trim()
         if (text.isEmpty()) return
         val sent = streamedChars.coerceIn(0, text.length)
@@ -217,10 +239,10 @@ class TextRelay(
             // Everything was already streamed word-by-word; still send the
             // phrase-end marker (empty body) so the server evaluates the
             // accumulated phrase.
-            lineQueue.trySend(RelayItem.Line("", text.length))
+            lineQueue.trySend(RelayItem.Line("", text.length, sourceKey))
             return
         }
-        lineQueue.trySend(RelayItem.Line(text, sent))
+        lineQueue.trySend(RelayItem.Line(text, sent, sourceKey))
     }
 
     /** Called with each batch of newly recognized complete words of the
@@ -389,7 +411,7 @@ class TextRelay(
      * Not thread-safe: one checker per source read loop, like the read loop
      * itself. [reset] starts a new utterance.
      */
-    inner class StreamChecker {
+    inner class StreamChecker(private val sourceKey: String?) {
         private var tail = ""
 
         /**
@@ -414,7 +436,7 @@ class TextRelay(
             val ov = overlapChars()
             val from = (tail.length - ov).coerceAtLeast(0)
             val window = if (from > 0) tail.substring(from) + delta else tail + delta
-            val res = checkText(window)
+            val res = checkText(window, sourceKey)
             tail = if (window.length > ov) window.substring(window.length - ov) else window
             return res
         }
@@ -424,10 +446,11 @@ class TextRelay(
         }
     }
 
-    fun newStreamChecker(): StreamChecker = StreamChecker()
+    fun newStreamChecker(sourceKey: String? = null): StreamChecker = StreamChecker(sourceKey)
 
-    /** Core streaming check on [text] (see [checkStream]). */
-    private fun checkText(text: String): StreamCheckResult {
+    /** Core streaming check on [text] (see [checkStream]). [sourceKey] is
+     *  recorded on the dialogue started by this check. */
+    private fun checkText(text: String, sourceKey: String? = null): StreamCheckResult {
         val active: ActiveDialogue?
         val stop: String?
         val match: CodeWordMatch?
@@ -446,10 +469,11 @@ class TextRelay(
                     // read loop is never blocked by the request
                     pendingStart = PendingStart(
                         m.server,
+                        sourceKey,
                         scope.async {
                             val dialogueId = startDialogue(m.server)
                             if (dialogueId != null) {
-                                val dialogue = ActiveDialogue(m.server, dialogueId)
+                                val dialogue = ActiveDialogue(m.server, dialogueId, sourceKey)
                                 synchronized(dialogueLock) {
                                     activeDialogue = dialogue
                                     armDialogueTimeoutLocked(dialogue)
@@ -498,7 +522,7 @@ class TextRelay(
         return StreamCheckResult.NONE
     }
 
-    private suspend fun processLine(line: String, sent: Int) {
+    private suspend fun processLine(line: String, sent: Int, sourceKey: String? = null) {
         // The first [sent] characters of [line] were already streamed to the
         // server word-by-word (see onStreamDelta); only the remaining tail is
         // sent here. Stop/code-word checks still run on the full line as the
@@ -604,7 +628,7 @@ class TextRelay(
         playSignal(Signal.CODE_WORD) // requirement 7
         onStatus("code word '${match.word}' detected, starting dialogue with ${match.server.key()}")
         val dialogueId = startDialogue(match.server) ?: return
-        val dialogue = ActiveDialogue(match.server, dialogueId)
+        val dialogue = ActiveDialogue(match.server, dialogueId, sourceKey)
         synchronized(dialogueLock) {
             activeDialogue = dialogue
             armDialogueTimeoutLocked(dialogue)
@@ -768,7 +792,9 @@ class TextRelay(
         }
     }
 
-    /** Inbound POST /stop?id={dialogueId} from the relay server. */
+    /** Inbound POST /stop?id={dialogueId} from the relay server. Ends the
+     *  dialogue and forwards /stop to the source host that feeds it (when the
+     *  source has a control port configured). */
     private fun handleStopCallback(dialogueId: String) {
         val active = activeDialogue
         if (active == null) {
@@ -781,6 +807,28 @@ class TextRelay(
         }
         endDialogue("server sent POST /stop — dialogue with ${active.server.key()} finished")
         playSignal(Signal.DIALOGUE_DONE)
+        forwardSourceControl(active.sourceKey, "stop")
+    }
+
+    /** Inbound POST /error: forwarded to the source host that feeds the
+     *  active dialogue (when the source has a control port configured). */
+    private fun handleErrorCallback() {
+        val active = activeDialogue
+        if (active == null) {
+            Log.i(TAG, "error callback with no active dialogue — ignored")
+            return
+        }
+        forwardSourceControl(active.sourceKey, "error")
+    }
+
+    private fun forwardSourceControl(sourceKey: String?, endpoint: String) {
+        val cb = onSourceControl ?: return
+        val key = sourceKey ?: return
+        try {
+            cb(key, endpoint)
+        } catch (e: Throwable) {
+            Log.w(TAG, "source-control forward failed ($key $endpoint): ${e.message}")
+        }
     }
 
     private fun endDialogue(reason: String) {
@@ -922,7 +970,7 @@ class TextRelay(
                         }
                         // fundamental + a touch of octave: robotic R2-D2 timbre
                         val v = (sin(phase) + 0.3 * sin(2.0 * phase)) / 1.3 *
-                            env * 0.45 * 32767
+                            env * 0.45 * volumeLevel * 32767
                         val vi = v.toInt().coerceIn(-32768, 32767)
                         buf[2 * (pos + i)] = (vi and 0xFF).toByte()
                         buf[2 * (pos + i) + 1] = ((vi shr 8) and 0xFF).toByte()
@@ -973,12 +1021,14 @@ class TextRelay(
 }
 
 /**
- * Minimal HTTP/1.1 server that accepts POST /stop?id={dialogueId} callbacks
- * from text-relay servers and replies 200 OK. Everything else gets 404.
+ * Minimal HTTP/1.1 server that accepts POST /stop?id={dialogueId} and
+ * POST /error callbacks from text-relay servers and replies 200 OK.
+ * Everything else gets 404.
  */
 class StopCallbackServer(
     private val port: Int,
     private val onStop: (String) -> Unit,
+    private val onError: () -> Unit = {},
 ) {
     @Volatile private var running = false
     private var serverSocket: ServerSocket? = null
@@ -1029,6 +1079,11 @@ class StopCallbackServer(
                 ) {
                     respond(s, 200, "OK")
                     onStop(id)
+                } else if (parts.size >= 2 && parts[0].equals("POST", true) &&
+                    parts[1].substringBefore('?') == "/error"
+                ) {
+                    respond(s, 200, "OK")
+                    onError()
                 } else {
                     respond(s, 404, "Not Found")
                 }

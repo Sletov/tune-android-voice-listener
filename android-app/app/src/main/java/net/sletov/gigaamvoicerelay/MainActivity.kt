@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.widget.ArrayAdapter
@@ -62,7 +63,11 @@ class MainActivity : AppCompatActivity() {
             trimHistory()
             renderLive()
             observe()
-            status.text = "Ready. Configure sources/model in Settings, then Start."
+            status.text = if (Prefs.getAppMode(this@MainActivity) == Prefs.AppMode.LISTENING) {
+                "Ready. Listening mode: Start streams the phone mic to TCP receivers (Settings → mode, ports)."
+            } else {
+                "Ready. Configure sources/model in Settings, then Start."
+            }
         }
         override fun onServiceDisconnected(name: ComponentName?) { bound = false; service = null }
     }
@@ -81,7 +86,11 @@ class MainActivity : AppCompatActivity() {
         // / size changes — and for a child taller than the viewport that
         // snaps scrollY to 0, yanking the log around. The hint is never
         // wanted here; StableScrollView backstops the remaining paths.
-        transcript.revealOnFocusHint = false
+        // setRevealOnFocusHint only exists on API 26+ (minSdk is 24), so
+        // guard it — on older releases StableScrollView alone suffices.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            transcript.revealOnFocusHint = false
+        }
         scroll = findViewById(R.id.scroll)
         sourcesList = findViewById(R.id.sourcesList)
 
@@ -143,7 +152,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderModelPath() {
-        modelPathLabel.text = "Model: ${Prefs.getModelPath(this)}"
+        // The model is only used in relay mode; listening mode shows its own
+        // summary instead (mic -> TCP stream + HTTP API, no model).
+        modelPathLabel.text = if (Prefs.getAppMode(this) == Prefs.AppMode.LISTENING) {
+            "Mode: listening — mic → TCP stream (port ${Prefs.getListenAudioPort(this)}), HTTP API (port ${Prefs.getListenHttpPort(this)}); no model"
+        } else {
+            "Model: ${Prefs.getModelPath(this)}"
+        }
     }
 
     private fun observe() {

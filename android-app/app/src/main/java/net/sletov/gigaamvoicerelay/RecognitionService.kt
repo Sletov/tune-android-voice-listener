@@ -21,19 +21,29 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import java.io.File
+import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.sqrt
 
 /**
- * Foreground service that:
- * - holds the ONNX recognizer (shared, sequential inference)
- * - maintains TCP connections to 1..N audio sources (raw PCM s16le mono 16k)
- * - optionally captures the phone's own microphone as an extra source (key
- *   "mic", see Prefs.getUsePhoneMic) so the phone itself is an audio source
- *   and no external mic-to-TCP software is needed on it
- * - feeds decoded text to UI via a SharedFlow
+ * Foreground service with two mutually exclusive operating modes
+ * (Prefs.AppMode, selected in Settings):
+ *
+ *  - RELAY (processing): holds the ONNX recognizer, maintains TCP connections
+ *    to 1..N audio sources (raw PCM s16le mono 16k), optionally captures the
+ *    phone's own microphone as an extra source (key "mic", see
+ *    Prefs.getUsePhoneMic), transcribes the audio and feeds the text to the
+ *    configured relay servers / UI.
+ *  - LISTENING: the model is NOT used; the phone microphone is streamed raw
+ *    to TCP receivers that connect to the configured audio port
+ *    (ListeningRelay), while a small HTTP API accepts POST /stop and
+ *    POST /error (each plays a sound).
+ *
+ * Switching modes in Settings restarts the service in the new mode
+ * (applyAppMode); both modes never run at the same time.
  */
 class RecognitionService : Service() {
     inner class LocalBinder : Binder() { fun get(): RecognitionService = this@RecognitionService }
@@ -102,6 +112,16 @@ class RecognitionService : Service() {
     // mic joins the TCP sources as an extra source with key MIC_SOURCE_KEY
     @Volatile private var usePhoneMic: Boolean = false
 
+    // operating mode (RELAY / LISTENING); the app runs in exactly one mode
+    @Volatile private var appMode: Prefs.AppMode = Prefs.DEFAULT_APP_MODE
+
+    // listening-mode engine: mic -> TCP receivers + HTTP /stop /error API
+    private lateinit var listeningRelay: ListeningRelay
+
+    // sourceKey -> control endpoint (host, port) for /stop and /error
+    // forwarding (relay mode); only sources with a control endpoint appear
+    private val sourceControlPorts = ConcurrentHashMap<String, Pair<String, Int>>()
+
     // relays finalized transcript lines to configured text servers (code words -> dialogue)
     private lateinit var textRelay: TextRelay
 
@@ -114,11 +134,59 @@ class RecognitionService : Service() {
         silenceMs = Prefs.getSilencePauseMs(this)
         usePhoneMic = Prefs.getUsePhoneMic(this)
         endDialogueTimeoutS = Prefs.getEndDialogueTimeoutS(this)
-        textRelay = TextRelay { msg -> emit("system", msg, true) }
+        appMode = Prefs.getAppMode(this)
+        refreshSourceControlPorts()
+        textRelay = TextRelay(
+            onStatus = { msg -> emit("system", msg, true) },
+            onSourceControl = { sourceKey, endpoint -> notifySourceControl(sourceKey, endpoint) }
+        )
         textRelay.setServers(Prefs.getTextServers(this))
         textRelay.setEndDialogueTimeout(endDialogueTimeoutS)
         textRelay.setStopCallbackPort(Prefs.getStopCallbackPort(this))
+        textRelay.setVolumeLevel(Prefs.getVolumeLevel(this))
         textRelay.start()
+        listeningRelay = createListeningRelay(
+            Prefs.getListenAudioPort(this),
+            Prefs.getListenHttpPort(this)
+        )
+    }
+
+    private fun createListeningRelay(audioPort: Int, httpPort: Int) = ListeningRelay(
+        audioPort = audioPort,
+        httpPort = httpPort,
+        volumeLevel = Prefs.getVolumeLevel(this),
+        onLog = { msg -> emit("system", msg, true) },
+        onCaptureFailed = {
+            emit("system", "Listening mode stopped: microphone capture failed", true)
+            running = false
+            updateNotif("Stopped")
+        }
+    )
+
+    /**
+     * Apply new listening-mode ports: when listening mode is running, the
+     * streaming/HTTP servers are restarted on the new ports. No-op otherwise.
+     */
+    fun applyListenPorts(audioPort: Int, httpPort: Int) {
+        if (appMode != Prefs.AppMode.LISTENING || !running) return
+        val (curAudio, curHttp) = listeningRelay.ports()
+        if (curAudio == audioPort && curHttp == httpPort) return
+        DiagLog.log("applyListenPorts: $curAudio:$curHttp -> $audioPort:$httpPort")
+        listeningRelay.stop()
+        listeningRelay = createListeningRelay(audioPort, httpPort)
+        listeningRelay.start()
+    }
+
+    /** Rebuild the sourceKey -> control-endpoint map from the configured sources. */
+    private fun refreshSourceControlPorts() {
+        sourceControlPorts.clear()
+        for (s in sources) {
+            val ch = s.controlHost
+            val cp = s.controlPort
+            if (ch != null && cp != null) {
+                sourceControlPorts[s.key()] = ch to cp
+            }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
@@ -136,6 +204,7 @@ class RecognitionService : Service() {
 
     fun setSources(list: List<AudioSource>) {
         sources.clear(); sources.addAll(list)
+        refreshSourceControlPorts()
     }
     fun getSources(): List<AudioSource> = sources.toList()
 
@@ -145,6 +214,10 @@ class RecognitionService : Service() {
 
     fun startAll() {
         if (running) return
+        if (appMode == Prefs.AppMode.LISTENING) {
+            startListeningMode()
+            return
+        }
         val sourcesSnapshot = sources.toList()
         DiagLog.log("startAll: sources=${sourcesSnapshot.size} phoneMic=$usePhoneMic modelDir=${resolveModelDir().absolutePath}")
         if (sourcesSnapshot.isEmpty() && !usePhoneMic) {
@@ -166,9 +239,31 @@ class RecognitionService : Service() {
         updateNotif("Listening $total source(s)")
     }
 
+    /**
+     * Listening mode: stream the phone microphone to TCP receivers and serve
+     * the /stop and /error HTTP API (no model involved). Requires the
+     * RECORD_AUDIO runtime permission.
+     */
+    private fun startListeningMode() {
+        DiagLog.log("startListeningMode: audioPort=${Prefs.getListenAudioPort(this)} httpPort=${Prefs.getListenHttpPort(this)}")
+        if (!hasMicrophonePermission()) {
+            emit("system", "Microphone permission not granted — grant it in Settings", true)
+            return
+        }
+        running = true
+        listeningRelay.start()
+        emit(
+            "system",
+            "Listening mode started. Mic streams to receivers on port ${Prefs.getListenAudioPort(this)}, HTTP API (/stop, /error) on port ${Prefs.getListenHttpPort(this)}",
+            true
+        )
+        updateNotif("Listening mode")
+    }
+
     fun stopAll() {
         DiagLog.log("stopAll")
         running = false
+        listeningRelay.stop()
         jobs.values.forEach { it.cancel() }
         jobs.clear()
         val toClose = recognizers.values.toList()
@@ -183,7 +278,11 @@ class RecognitionService : Service() {
         // and stop listening for /stop callbacks
         textRelay.stopDialogue()
         textRelay.stopStopServer()
-        emit("system", "Recognition stopped.", true)
+        emit(
+            "system",
+            if (appMode == Prefs.AppMode.LISTENING) "Listening mode stopped." else "Recognition stopped.",
+            true
+        )
         updateNotif("Stopped")
         stopForeground(STOP_FOREGROUND_DETACH)
     }
@@ -191,9 +290,10 @@ class RecognitionService : Service() {
     /** Apply new settings immediately if running. */
     fun applySettings(sources: List<AudioSource>, modelPath: String) {
         modelDirPath = modelPath
+        setSources(sources)
+        if (appMode == Prefs.AppMode.LISTENING) return // sources are relay-mode only
         val wasRunning = running
         if (wasRunning) stopAll()
-        setSources(sources)
         if (wasRunning) startAll()
     }
 
@@ -219,6 +319,71 @@ class RecognitionService : Service() {
     /** Apply a new stop-callback port immediately (restarts the listener if running). */
     fun applyStopCallbackPort(port: Int) {
         textRelay.setStopCallbackPort(port)
+    }
+
+    /** Current operating mode (RELAY / LISTENING). */
+    fun getAppMode(): Prefs.AppMode = appMode
+
+    /**
+     * Apply a new operating mode: the current mode is stopped and the new one
+     * started (when the service was running). The two modes never run at the
+     * same time. The setting is persisted by the caller (SettingsActivity).
+     */
+    fun applyAppMode(mode: Prefs.AppMode) {
+        if (appMode == mode) return
+        appMode = mode
+        DiagLog.log("applyAppMode -> $mode (running=$running)")
+        if (running) {
+            stopAll()
+            startForegroundNotif() // stopAll detached the foreground notification
+            startAll()
+        }
+    }
+
+    /** Apply a new sound volume level immediately (all app-generated sounds). */
+    fun applyVolumeLevel(level: Double) {
+        listeningRelay.setVolumeLevel(level)
+        textRelay.setVolumeLevel(level)
+    }
+
+    /**
+     * Forwards an API request (POST /stop or /error) to the control endpoint
+     * configured for the audio source that feeds the active dialogue (relay
+     * mode). Best effort: up to 3 attempts with a short delay; failures are
+     * reported to the UI but never crash the service.
+     */
+    private fun notifySourceControl(sourceKey: String, endpoint: String) {
+        val (ctrlHost, ctrlPort) = sourceControlPorts[sourceKey] ?: run {
+            Log.i(TAG, "source $sourceKey has no control endpoint — /$endpoint not forwarded")
+            return
+        }
+        scope.launch {
+            val url = URL("http://$ctrlHost:$ctrlPort/$endpoint")
+            var ok = false
+            // NOTE: a plain for-loop, not repeat{} — inside the non-inline
+            // launch{} a `return@repeat` would only continue the lambda and
+            // the POST would fire up to 3 times even after success.
+            for (attempt in 0 until 3) {
+                try {
+                    val conn = url.openConnection() as HttpURLConnection
+                    try {
+                        conn.requestMethod = "POST"
+                        conn.connectTimeout = 5000
+                        conn.readTimeout = 5000
+                        val code = conn.responseCode
+                        ok = code in 200..299
+                        DiagLog.log("POST /$endpoint -> $ctrlHost:$ctrlPort => HTTP $code")
+                    } finally {
+                        conn.disconnect()
+                    }
+                } catch (e: Throwable) {
+                    DiagLog.log("POST /$endpoint attempt ${attempt + 1} to $ctrlHost:$ctrlPort failed: ${e.message}")
+                }
+                if (ok) break
+                delay(50)
+            }
+            if (!ok) emit("system", "Failed to forward /$endpoint to $ctrlHost:$ctrlPort", true)
+        }
     }
 
     /**
@@ -425,7 +590,9 @@ class RecognitionService : Service() {
         val utterance = StringBuilder()
         // Incremental streaming detection: fed with each newly recognized
         // fragment only (bounded work per partial), reset per utterance.
-        val streamChecker = textRelay.newStreamChecker()
+        // sourceKey ties the dialogue started from this source to it, so
+        // inbound /stop and /error can be forwarded to its control port.
+        val streamChecker = textRelay.newStreamChecker(sourceKey)
 
         // Word-by-word streaming to the relay: completed words are sent as soon
         // as they are recognized (not only at utterance end). A code word is
@@ -690,7 +857,7 @@ class RecognitionService : Service() {
         // sessions); phrases containing a stop word are never relayed.
         // [streamedChars] = how many leading characters were already streamed
         // word-by-word, so only the remaining tail is sent (no duplication).
-        if (relay) textRelay.onText(text, streamedChars)
+        if (relay) textRelay.onText(text, streamedChars, sourceKey)
     }
 
     private fun pcmRmsS16(bytes: ByteArray, len: Int): Float {
