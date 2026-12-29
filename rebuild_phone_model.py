@@ -2,7 +2,7 @@
 """Полная пересборка модели GigaAM для телефона (с нуля).
 
 Что делает скрипт:
-  1. Удаляет старые артефакты модели (model-for-phone/, zip, рабочий каталог).
+  1. Удаляет старые артефакты модели (.gigaam-int8-android/, zip, рабочий каталог).
   2. Клонирует репозиторий GigaAM в каталог проекта .gigaam; если каталог уже
      существует — проверяет в git изменения и подтягивает последние коммиты.
   3. Доустанавливает недостающие Python-пакеты (torch, onnx, gigaam).
@@ -11,7 +11,7 @@
   5. Квантует step-модель в int8 (android-app/quantize_step_onnx.py). Для onnxruntime
      нет колёс под Python > 3.14, поэтому шаг квантования при необходимости
      выполняется изолированно через uv (Python 3.12 + onnxruntime 1.32).
-  6. Собирает model-for-phone/ — 8 файлов, которые читает приложение
+  6. Собирает .gigaam-int8-android/ — 8 файлов, которые читает приложение
      (step-модель — int8-версия).
   7. Упаковывает gigaam-<модель>-phone-model.zip.
 
@@ -35,6 +35,13 @@ from typing import Optional
 
 ROOT = Path(__file__).resolve().parent
 GIGAAM_REPO_URL = "https://github.com/salute-developers/GigaAM"
+
+# Краткое имя кванта step-модели (android-app/quantize_step_onnx.py:
+# quantize_dynamic, MatMul, per_channel, QUInt8). Определяет имя каталога
+# собранной модели.
+QUANT_SHORT = "int8"
+# Каталог собранной модели для Android (скрытый, как клон .gigaam).
+MODEL_DIR = ROOT / f".gigaam-{QUANT_SHORT}-android"
 
 # Файлы, которые читает Android-приложение (см. android-app/README_ANDROID.md).
 # Step-модель берётся квантованной (int8), остальные — как в fp32-экспорте.
@@ -137,7 +144,7 @@ def subprocess_env(repo: Path) -> dict:
 
 
 def clean(work: Path, zip_path: Path) -> None:
-    for p in (ROOT / "model-for-phone", zip_path, work):
+    for p in (MODEL_DIR, zip_path, work):
         if p.exists():
             print("Удаляю", p, flush=True)
             if p.is_dir():
@@ -206,8 +213,8 @@ def quantize(work: Path, prefix: str, env: dict, quantize_python: Optional[str])
 
 
 def assemble(work: Path, prefix: str, step_int8: Path) -> Path:
-    """Собирает model-for-phone/ из fp32-экспорта + int8 step-модели."""
-    out = ROOT / "model-for-phone"
+    """Собирает .gigaam-<квант>-android/ из fp32-экспорта + int8 step-модели."""
+    out = MODEL_DIR
     out.mkdir(parents=True, exist_ok=True)
     step_fp32_size = (work / f"{prefix}_stream_step.onnx").stat().st_size
     for tpl in PHONE_FILES:
@@ -283,7 +290,7 @@ def main() -> None:
     print("=== 2/4. Квантование step-модели в int8 ===", flush=True)
     step_int8 = quantize(work, prefix, env, args.quantize_python)
 
-    print("=== 3/4. Сборка model-for-phone ===", flush=True)
+    print(f"=== 3/4. Сборка {MODEL_DIR.name} ===", flush=True)
     out = assemble(work, prefix, step_int8)
 
     print("=== 4/4. Упаковка zip ===", flush=True)

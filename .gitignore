@@ -32,5 +32,7 @@ captures/
 # --- Локальный конфиг инструментов агента (зависит от машины) ---
 opencode.jsonc
 
-# --- Клон репозитория GigaAM (создаётся rebuild_phone_model.py) ---
+# --- Клон репозитория GigaAM и собранная модель для Android
+#     (создаются rebuild_phone_model.py) ---
 .gigaam/
+.gigaam-*/
