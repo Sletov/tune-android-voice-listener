@@ -43,7 +43,7 @@ def load_pcm(path: str) -> torch.Tensor:
 
 
 def connect_with_retry(host: str, port: int, timeout_s: float) -> socket.socket:
-    """Ждёт, пока сервер поднимется (на первом запуске он качает модель)."""
+    """Ждёт, пока сервер примет соединение."""
     deadline = time.monotonic() + timeout_s
     while True:
         try:
@@ -61,7 +61,7 @@ def connect_with_retry(host: str, port: int, timeout_s: float) -> socket.socket:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Отправка WAV как raw PCM-потока на voice_server",
+        description="Отправка WAV как raw PCM-потока на TCP-сервер (например, Android-приложение)",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument(

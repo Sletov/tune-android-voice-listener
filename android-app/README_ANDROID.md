@@ -1,9 +1,9 @@
 # GigaAM Voice (Android 10+ offline port)
 
-Offline Android port of `voice_server.py`: connects to one or more TCP audio sources (raw PCM **s16le, mono, 16 kHz**, no headers — same format as this repo) and transcribes on-device using a GigaAM streaming ONNX model (no mic recording).
+Offline Android port of the GigaAM streaming recognition logic: connects to one or more TCP audio sources (raw PCM **s16le, mono, 16 kHz**, no headers — same format as this repo) and transcribes on-device using a GigaAM streaming ONNX model (no mic recording).
 
 ## What it does
-- **Not a microphone app.** It listens to configured TCP sources (`host:port`), like `voice_server.py --connect host:port`.
+- **Not a microphone app.** It connects as a TCP client to configured sources (`host:port`) and reads raw PCM.
 - Supports **multiple sources at once**. Each source is read in its own coroutine; recognized text is tagged with `[host:port]`.
 - **Offline** inference via `onnxruntime-android` (CPU). Model files are stored on the device.
 - **Text relay by code words**: as soon as a configured code word appears in the recognized speech, the app opens a dialogue with the remote server (`POST /start`) and streams the transcript to it (`POST /text`) until that server ends the dialogue with `POST /stop` back to the app. See [Text relay servers](#text-relay-servers-code-word--dialogue) below.
