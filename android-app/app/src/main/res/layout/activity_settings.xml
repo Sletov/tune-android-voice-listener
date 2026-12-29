@@ -170,11 +170,10 @@
             android:text="Configured sources (tap to remove):"
             android:paddingTop="4dp" />
 
-        <ListView
+        <net.sletov.gigaamvoicerelay.WrapContentListView
             android:id="@+id/settingsSourcesList"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:minHeight="120dp"
             android:dividerHeight="1dp" />
 
         <View
@@ -249,11 +248,10 @@
             android:text="Configured servers (tap to remove):"
             android:paddingTop="4dp" />
 
-        <ListView
+        <net.sletov.gigaamvoicerelay.WrapContentListView
             android:id="@+id/settingsServersList"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:minHeight="80dp"
             android:dividerHeight="1dp" />
 
         <TextView
