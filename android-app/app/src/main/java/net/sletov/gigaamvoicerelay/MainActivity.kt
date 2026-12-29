@@ -75,6 +75,13 @@ class MainActivity : AppCompatActivity() {
         modelPathLabel = findViewById(R.id.modelPathLabel)
         latestText = findViewById(R.id.latestText)
         transcript = findViewById(R.id.transcript)
+        // The transcript is textIsSelectable (hence focusable) and selectable
+        // TextViews default to revealOnFocusHint=true: whenever it holds
+        // focus, the ScrollView scrolls its WHOLE rect into view on re-layout
+        // / size changes — and for a child taller than the viewport that
+        // snaps scrollY to 0, yanking the log around. The hint is never
+        // wanted here; StableScrollView backstops the remaining paths.
+        transcript.revealOnFocusHint = false
         scroll = findViewById(R.id.scroll)
         sourcesList = findViewById(R.id.sourcesList)
 
@@ -173,7 +180,17 @@ class MainActivity : AppCompatActivity() {
                 buf.delete(0, buf.length - MAX_LIVE_BUFFER_CHARS)
             }
             val live = buf.toString().trim()
-            if (live.isNotEmpty()) latestText.text = "[${ev.source}] $live"
+            if (live.isNotEmpty()) {
+                // The preview box is a fixed 2 lines; show the TAIL of the live
+                // text (the newest words), not the head which is mostly status
+                // noise like "opening microphone...recording".
+                val tail = live.takeLast(LATEST_PREVIEW_CHARS)
+                latestText.text = if (tail.length < live.length) {
+                    "…[${ev.source}] $tail"
+                } else {
+                    "[${ev.source}] $tail"
+                }
+            }
             scheduleRender()
         }
     }
@@ -211,28 +228,42 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderLive() {
-        val sb = StringBuilder(history)
+        // Newest first: live partials on top, then the history in reverse
+        // order. Incoming lines therefore appear at the TOP of the log —
+        // where a reader watching the live log already is — and the view
+        // never has to chase the bottom.
+        val sb = StringBuilder()
         for ((src, buf) in sourceBuffers) {
-            val t = buf.toString()
-            if (t.isNotBlank()) sb.append('[').append(src).append("] ").append(t).append(" …\n")
+            val t = buf.toString().trim()
+            if (t.isNotEmpty()) sb.append('[').append(src).append("] ").append(t).append(" …\n")
         }
-        // Remember where the reader is BEFORE the text is replaced: a new line
-        // must not move the view. Follow along only when already pinned near
-        // the bottom; otherwise the exact scroll position is restored after the
-        // new layout pass.
-        val stickToBottom = isPinnedToBottom()
+        val hist = history.toString()
+        if (hist.isNotEmpty()) {
+            // History ends with '\n' (appendLine convention); drop that
+            // trailing empty element, then emit the lines newest-first.
+            val lines = hist.split('\n')
+            val count = if (lines.isNotEmpty() && lines.last().isEmpty()) lines.size - 1 else lines.size
+            for (i in count - 1 downTo 0) sb.append(lines[i]).append('\n')
+        }
+        // Remember where the reader is BEFORE the text is replaced. New
+        // content is prepended above the viewport: a reader at the top stays
+        // at the top (the new lines are right there); a reader somewhere in
+        // the middle keeps the very same lines on screen by shifting down by
+        // the inserted height.
+        val wasAtTop = scroll.scrollY <= TOP_SNAP_PX
         val prevScrollY = scroll.scrollY
+        val prevHeight = transcript.height
         transcript.text = sb.toString()
-        // doOnPreDraw runs after the layout pass for the new text. A plain
-        // post() can run earlier and would pin to the stale (shorter) content
-        // height, leaving the view short of the bottom — which reads as the
-        // log jumping when a line is added.
+        // doOnPreDraw runs after the layout pass for the new text, so the
+        // transcript height already reflects the inserted lines. A plain
+        // post() can run earlier, against the stale height.
         scroll.doOnPreDraw {
-            if (stickToBottom) {
-                scroll.fullScroll(ScrollView.FOCUS_DOWN)
+            val target = if (wasAtTop) {
+                0
             } else {
-                scroll.scrollTo(0, prevScrollY.coerceIn(0, maxScrollY()))
+                (prevScrollY + (transcript.height - prevHeight)).coerceIn(0, maxScrollY())
             }
+            scroll.scrollTo(0, target)
         }
     }
 
@@ -240,10 +271,6 @@ class MainActivity : AppCompatActivity() {
     private fun maxScrollY(): Int =
         (transcript.height + scroll.paddingTop + scroll.paddingBottom - scroll.height)
             .coerceAtLeast(0)
-
-    /** True when the viewport sits at (or within a snap tolerance of) the bottom. */
-    private fun isPinnedToBottom(): Boolean =
-        scroll.scrollY >= maxScrollY() - bottomSnapTolerancePx
 
     override fun onDestroy() {
         observeJob?.cancel()
@@ -254,14 +281,14 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val MAX_HISTORY_LINES = 500
+        // A viewport within this many pixels of the top still counts as "at
+        // the top" and snaps back to 0 after new lines are prepended.
+        private const val TOP_SNAP_PX = 8
         private const val RENDER_THROTTLE_MS = 120L
         // Per-source live buffer cap (chars): bounds the transcript even when a
         // source only emits status updates and never finalizes a line.
         private const val MAX_LIVE_BUFFER_CHARS = 4000
-    }
-
-    /** How close to the bottom (px) still counts as "following" the log. */
-    private val bottomSnapTolerancePx by lazy {
-        (16 * resources.displayMetrics.density).toInt()
+        // Chars of the live buffer shown in the (fixed-height) preview box.
+        private const val LATEST_PREVIEW_CHARS = 100
     }
 }

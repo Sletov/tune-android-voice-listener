@@ -5,10 +5,15 @@
     android:orientation="vertical"
     android:padding="12dp">
 
+    <!-- Constant height (always 2 lines): any height change here would resize
+         the transcript viewport below and clamp its scrollY (log jumps). -->
     <TextView
         android:id="@+id/statusText"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:minLines="2"
+        android:maxLines="2"
+        android:ellipsize="end"
         android:text="Offline GigaAM (ONNX). Configure model path and sources in Settings."
         android:textSize="12sp" />
 
@@ -58,10 +63,19 @@
         android:textSize="16sp"
         android:paddingTop="8dp" />
 
+    <!-- Fixed height (always exactly 2 lines): this box sits above the
+         transcript ScrollView (layout_weight=1), so any height change here
+         would resize the transcript viewport and clamp its scrollY — the log
+         would visibly jump up/down on every partial/finalize. Keep it
+         constant; long live text is ellipsized here and shown in full in the
+         transcript log below. -->
     <TextView
         android:id="@+id/latestText"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:minLines="2"
+        android:maxLines="2"
+        android:ellipsize="end"
         android:text="(no speech yet)"
         android:textSize="16sp"
         android:textIsSelectable="true"
@@ -87,7 +101,7 @@
         android:textStyle="bold"
         android:paddingTop="4dp" />
 
-    <ScrollView
+    <net.sletov.gigaamvoicerelay.StableScrollView
         android:id="@+id/scroll"
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -99,5 +113,5 @@
             android:textIsSelectable="true"
             android:textSize="14sp"
             android:typeface="monospace" />
-    </ScrollView>
+    </net.sletov.gigaamvoicerelay.StableScrollView>
 </LinearLayout>
