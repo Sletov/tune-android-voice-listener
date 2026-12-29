@@ -3,8 +3,8 @@
 
 Что делает скрипт:
   1. Удаляет старые артефакты модели (model-for-phone/, zip, рабочий каталог).
-  2. Проверяет наличие репозитория GigaAM (рядом с проектом); при отсутствии
-     клонирует его с https://github.com/salute-developers/GigaAM.
+  2. Клонирует репозиторий GigaAM в каталог проекта .gigaam; если каталог уже
+     существует — проверяет в git изменения и подтягивает последние коммиты.
   3. Доустанавливает недостающие Python-пакеты (torch, onnx, gigaam).
   4. Экспортирует модель в ONNX fp32 (android-app/export_mobile_onnx.py). Веса
      модели при первом запуске скачиваются gigaam в ~/.cache/gigaam.
@@ -56,13 +56,52 @@ def run(cmd: list, env: Optional[dict] = None) -> None:
 
 
 def ensure_gigaam_repo() -> Path:
-    """Возвращает путь к репозиторию GigaAM; при отсутствии клонирует его."""
-    repo = ROOT.parent / "GigaAM"
-    if not repo.exists():
-        print(f"Репозиторий GigaAM отсутствует — клонирую в {repo}", flush=True)
+    """Возвращает путь к репозиторию GigaAM в каталоге проекта (.gigaam).
+
+    Если каталог отсутствует — клонирует репозиторий. Если уже существует —
+    проверяет в git новые коммиты и подтягивает их (fast-forward pull).
+    """
+    repo = ROOT / ".gigaam"
+    if not (repo / ".git").is_dir():
+        if repo.exists() and any(repo.iterdir()):
+            raise SystemExit(
+                f"Каталог {repo} не пуст и не является git-репозиторием — "
+                "удалите его или укажите другое место"
+            )
+        print(f"Клонирую GigaAM в {repo}", flush=True)
         run(["git", "clone", GIGAAM_REPO_URL, repo])
-    elif not (repo / "gigaam").is_dir():
-        raise SystemExit(f"Каталог {repo} не похож на репозиторий GigaAM")
+        return repo
+
+    # Каталог уже есть — проверяем изменения в git и пуллим свежие коммиты.
+    run(["git", "-C", str(repo), "fetch", "--prune", "origin"])
+    dirty = subprocess.run(
+        ["git", "-C", str(repo), "status", "--porcelain"],
+        check=True, capture_output=True,
+        encoding="utf-8", errors="replace",
+    ).stdout.strip()
+    if dirty:
+        print(
+            f"ВНИМАНИЕ: в {repo} есть незакоммиченные изменения — "
+            "pull пропущен",
+            flush=True,
+        )
+        return repo
+    behind = subprocess.run(
+        ["git", "-C", str(repo), "rev-list", "--count", "HEAD..@{u}"],
+        capture_output=True, encoding="utf-8", errors="replace",
+    )
+    if behind.returncode != 0:
+        print(
+            f"Не удалось сравнить {repo} с upstream — pull пропущен",
+            flush=True,
+        )
+        return repo
+    count = behind.stdout.strip()
+    if count not in ("", "0"):
+        print(f"В GigaAM новые коммиты ({count}) — выполняю pull", flush=True)
+        run(["git", "-C", str(repo), "pull", "--ff-only"])
+    else:
+        print(f"GigaAM в {repo} уже актуален", flush=True)
     return repo
 
 
