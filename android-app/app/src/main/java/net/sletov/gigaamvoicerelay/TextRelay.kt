@@ -1,4 +1,4 @@
-package net.sletov.gigaamvoice
+package net.sletov.gigaamvoicerelay
 
 import android.media.AudioAttributes
 import android.media.AudioFormat

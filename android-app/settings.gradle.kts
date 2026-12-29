@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "GigaAMVoice"
+rootProject.name = "GigaAMVoiceRelay"
 include(":app")

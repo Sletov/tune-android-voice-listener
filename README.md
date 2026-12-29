@@ -59,7 +59,7 @@ gradlew assembleDebug
 
 - **архивом**: скопировать `gigaam-v4_rnnt-phone-model.zip` (или любой ZIP с файлами модели) на телефон и в приложении открыть **Settings → Import archive** — архив распакуется во внутренний каталог приложения (разрешения на хранилище не нужны);
 - в приложении открыть **Settings → Import folder** и выбрать папку `model` через системный диалог — файлы скопируются во внутренний каталог приложения;
-- скопировать содержимое `model` в `/sdcard/Android/data/net.sletov.gigaamvoice/files/model/` (например, через `adb push`), оставив путь по умолчанию;
+- скопировать содержимое `model` в `/sdcard/Android/data/net.sletov.gigaamvoicerelay/files/model/` (например, через `adb push`), оставив путь по умолчанию;
 - указать любой доступный приложению абсолютный путь в поле **Model directory** в **Settings**.
 
 ### 4. Настроить источники и запустить
@@ -72,12 +72,12 @@ gradlew assembleDebug
 
 | Файл | Назначение |
 | --- | --- |
-| [MainActivity.kt](android-app/app/src/main/java/net/sletov/gigaamvoice/MainActivity.kt) | UI: статус, путь к модели, список источников, вывод распознанного текста, Clear |
-| [SettingsActivity.kt](android-app/app/src/main/java/net/sletov/gigaamvoice/SettingsActivity.kt), [Prefs.kt](android-app/app/src/main/java/net/sletov/gigaamvoice/Prefs.kt) | Настройки источников и пути к модели, импорт папки через SAF, сохранение |
-| [RecognitionService.kt](android-app/app/src/main/java/net/sletov/gigaamvoice/RecognitionService.kt) | Foreground-сервис (`dataSync`): TCP-подключения, реконнект, сегментация по тишине, события с текстом |
-| [GigaamOnnxRecognizer.kt](android-app/app/src/main/java/net/sletov/gigaamvoice/GigaamOnnxRecognizer.kt) | Потоковый ONNX-инференс (`frontend` → `step`) и жадный RNNT-декодер (`decoder`/`joint`) |
-| [MelFrontend.kt](android-app/app/src/main/java/net/sletov/gigaamvoice/MelFrontend.kt) | Log-mel frontend, соответствующий `gigaam/preprocess.py` (`center=False`) |
-| [SentencePieceTokenizer.kt](android-app/app/src/main/java/net/sletov/gigaamvoice/SentencePieceTokenizer.kt) | Декодирование токенов из `.model` |
+| [MainActivity.kt](android-app/app/src/main/java/net/sletov/gigaamvoicerelay/MainActivity.kt) | UI: статус, путь к модели, список источников, вывод распознанного текста, Clear |
+| [SettingsActivity.kt](android-app/app/src/main/java/net/sletov/gigaamvoicerelay/SettingsActivity.kt), [Prefs.kt](android-app/app/src/main/java/net/sletov/gigaamvoicerelay/Prefs.kt) | Настройки источников и пути к модели, импорт папки через SAF, сохранение |
+| [RecognitionService.kt](android-app/app/src/main/java/net/sletov/gigaamvoicerelay/RecognitionService.kt) | Foreground-сервис (`dataSync`): TCP-подключения, реконнект, сегментация по тишине, события с текстом |
+| [GigaamOnnxRecognizer.kt](android-app/app/src/main/java/net/sletov/gigaamvoicerelay/GigaamOnnxRecognizer.kt) | Потоковый ONNX-инференс (`frontend` → `step`) и жадный RNNT-декодер (`decoder`/`joint`) |
+| [MelFrontend.kt](android-app/app/src/main/java/net/sletov/gigaamvoicerelay/MelFrontend.kt) | Log-mel frontend, соответствующий `gigaam/preprocess.py` (`center=False`) |
+| [SentencePieceTokenizer.kt](android-app/app/src/main/java/net/sletov/gigaamvoicerelay/SentencePieceTokenizer.kt) | Декодирование токенов из `.model` |
 | [AndroidManifest.xml](android-app/app/src/main/AndroidManifest.xml) | `minSdk 29`, разрешения `INTERNET` / `FOREGROUND_SERVICE_DATA_SYNC` / `POST_NOTIFICATIONS` |
 
 Подробности по сборке и ограничениям — в [android-app/README_ANDROID.md](android-app/README_ANDROID.md).

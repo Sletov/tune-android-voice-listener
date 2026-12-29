@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "net.sletov.gigaamvoice"
+    namespace = "net.sletov.gigaamvoicerelay"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "net.sletov.gigaamvoice"
+        applicationId = "net.sletov.gigaamvoicerelay"
         minSdk = 29
         targetSdk = 31
         versionCode = 1

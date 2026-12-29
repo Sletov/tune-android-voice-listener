@@ -1,4 +1,4 @@
-package net.sletov.gigaamvoice
+package net.sletov.gigaamvoicerelay
 
 import java.io.File
 import java.nio.ByteBuffer

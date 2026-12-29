@@ -1,4 +1,4 @@
-package net.sletov.gigaamvoice
+package net.sletov.gigaamvoicerelay
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -546,7 +546,7 @@ class RecognitionService : Service() {
 
     private fun startForegroundNotif() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val ch = NotificationChannel(CH_ID, "GigaAM Voice", NotificationManager.IMPORTANCE_LOW)
+        val ch = NotificationChannel(CH_ID, "GigaAM Voice Relay", NotificationManager.IMPORTANCE_LOW)
         nm.createNotificationChannel(ch)
         startForeground(1, buildNotif("Idle"))
     }
@@ -572,9 +572,9 @@ class RecognitionService : Service() {
     }
 
     companion object {
-        private const val TAG = "GigaAMVoice"
-        const val ACTION_START = "net.sletov.gigaamvoice.START"
-        const val ACTION_STOP = "net.sletov.gigaamvoice.STOP"
+        private const val TAG = "GigaAMVoiceRelay"
+        const val ACTION_START = "net.sletov.gigaamvoicerelay.START"
+        const val ACTION_STOP = "net.sletov.gigaamvoicerelay.STOP"
         private const val CH_ID = "gigaam_voice"
         private const val MAX_HISTORY_LINES = 500
         // 16 kHz mono s16le = 32000 bytes per second of audio

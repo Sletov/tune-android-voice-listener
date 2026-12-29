@@ -1,4 +1,4 @@
-package net.sletov.gigaamvoice
+package net.sletov.gigaamvoicerelay
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OnnxValue

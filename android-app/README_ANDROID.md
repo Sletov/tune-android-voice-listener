@@ -45,10 +45,10 @@ Everything else the export creates (`*_encoder.onnx`, `*_raw_*.onnx`, `*.yaml`, 
 Copy the exported `model/` contents anywhere readable by the app (e.g. app's private external dir, no permission needed):
 
 ```
-/sdcard/Android/data/net.sletov.gigaamvoice/files/model/
+/sdcard/Android/data/net.sletov.gigaamvoicerelay/files/model/
 ```
 
-(via `adb push model /sdcard/Android/data/net.sletov.gigaamvoice/files/` or any file manager.)
+(via `adb push model /sdcard/Android/data/net.sletov.gigaamvoicerelay/files/` or any file manager.)
 
 Alternatively, in **Settings**:
 - tap **Import archive** and pick a ZIP file (e.g. `gigaam-v4_rnnt-phone-model.zip`) — it is extracted into the app's own model directory;
