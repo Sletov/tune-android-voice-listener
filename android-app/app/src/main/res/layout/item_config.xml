@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- One row of the configured-sources / configured-servers list: the entry
-     text (tap the row = edit) plus a trash icon (tap = remove). The row root
+     text (tap the row = edit), an optional power icon (tap = activate /
+     deactivate the entry without removing it; shown only for lists that
+     support deactivation) plus a trash icon (tap = remove). The row root
      itself is clickable (set by the adapter): a ListView item click listener
      does not fire for rows that contain a clickable child, so the edit click
      is handled on the row. -->
@@ -19,6 +21,17 @@
         android:layout_height="wrap_content"
         android:layout_weight="1"
         android:textSize="14sp" />
+
+    <ImageButton
+        android:id="@+id/itemToggleBtn"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/deactivate_item"
+        android:padding="8dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_power"
+        android:visibility="gone" />
 
     <ImageButton
         android:id="@+id/itemDeleteBtn"

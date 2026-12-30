@@ -185,10 +185,13 @@ class RecognitionService : Service() {
         microphoneRelay.start()
     }
 
-    /** Rebuild the sourceKey -> control-endpoint map from the configured sources. */
+    /** Rebuild the sourceKey -> control-endpoint map from the configured
+     * sources. Deactivated sources are skipped: they feed no dialogues, so
+     * their control endpoints are not used. */
     private fun refreshSourceControlPorts() {
         sourceControlPorts.clear()
         for (s in sources) {
+            if (!s.enabled) continue
             val ch = s.controlHost
             val cp = s.controlPort
             if (ch != null && cp != null) {
@@ -227,9 +230,19 @@ class RecognitionService : Service() {
             return
         }
         val sourcesSnapshot = sources.toList()
-        DiagLog.log("startAll: sources=${sourcesSnapshot.size} phoneMic=$usePhoneMic modelDir=${resolveModelDir().absolutePath}")
-        if (sourcesSnapshot.isEmpty() && !usePhoneMic) {
-            emit("system", "No audio sources configured. Open Settings and add at least one host:port, or turn on the phone microphone.", true)
+        // Deactivated sources (enabled = false) stay configured but are not
+        // connected and not recognized.
+        val activeSources = sourcesSnapshot.filter { it.enabled }
+        DiagLog.log("startAll: sources=${activeSources.size}/${sourcesSnapshot.size} phoneMic=$usePhoneMic modelDir=${resolveModelDir().absolutePath}")
+        if (activeSources.isEmpty() && !usePhoneMic) {
+            emit(
+                "system",
+                if (sourcesSnapshot.isEmpty())
+                    "No audio sources configured. Open Settings and add at least one host:port, or turn on the phone microphone."
+                else
+                    "All audio sources are deactivated. Activate one in Settings, or turn on the phone microphone.",
+                true
+            )
             return
         }
         val modelDir = resolveModelDir()
@@ -241,11 +254,11 @@ class RecognitionService : Service() {
         // compute the deterministic R2-D2 code-word sounds up front (they are
         // ready the moment a code word is detected)
         textRelay.warmupCodeWordSounds()
-        for (s in sources) startSource(s)
+        for (s in activeSources) startSource(s)
         if (usePhoneMic) startMicSource()
         // listen for the servers' POST /stop callbacks while recognizing
         textRelay.startStopServer()
-        val total = sources.size + if (usePhoneMic) 1 else 0
+        val total = activeSources.size + if (usePhoneMic) 1 else 0
         emit("system", "Recognition started. Sources: $total", true)
         updateNotif("Processing $total source(s)")
     }
@@ -432,7 +445,8 @@ class RecognitionService : Service() {
 
     fun addAndStartSource(source: AudioSource) {
         sources.add(source)
-        if (running) startSource(source)
+        // a deactivated source is stored but not connected
+        if (running && source.enabled) startSource(source)
     }
 
     fun removeSource(key: String) {

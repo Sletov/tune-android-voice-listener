@@ -47,7 +47,9 @@ import java.util.zip.ZipInputStream
  * (HelpLabel) instead of an always-visible hint paragraph. Audio sources and
  * text servers are managed through modal dialogs: "Add …" opens an empty
  * dialog, tapping an existing entry opens it pre-filled for editing, and a
- * trash icon removes it.
+ * trash icon removes it. Audio source entries also carry a power icon that
+ * deactivates / reactivates the source without removing it (a deactivated
+ * source is kept in the list, shown faded, but is not connected).
  */
 class SettingsActivity : AppCompatActivity() {
     private lateinit var modelPathInput: EditText
@@ -191,20 +193,22 @@ class SettingsActivity : AppCompatActivity() {
             )
         }
 
-        // Audio sources list: tap an entry to edit it, trash icon to remove.
+        // Audio sources list: tap an entry to edit it, power icon to
+        // deactivate / activate it (kept in the list), trash icon to remove.
         // Clicks are handled by the row view inside the adapter (a ListView
         // item-click listener does not fire for rows with a clickable child).
         sourceItems.clear()
         sourceItems.addAll(Prefs.getSources(this))
         sourceAdapter = ConfigItemAdapter(this, sourceItems, { it.toString() },
-            { pos -> showSourceDialog(pos) }) { pos -> deleteSource(pos) }
+            { pos -> showSourceDialog(pos) }, { pos -> deleteSource(pos) },
+            onToggle = { pos -> toggleSource(pos) }, isItemEnabled = { it.enabled })
         list.adapter = sourceAdapter
 
         // Text relay servers list: tap an entry to edit it, trash icon to remove.
         serverItems.clear()
         serverItems.addAll(Prefs.getTextServers(this))
         serverAdapter = ConfigItemAdapter(this, serverItems, { it.toString() },
-            { pos -> showServerDialog(pos) }) { pos -> deleteServer(pos) }
+            { pos -> showServerDialog(pos) }, { pos -> deleteServer(pos) })
         serverList.adapter = serverAdapter
 
         findViewById<Button>(R.id.addSourceBtn).setOnClickListener { showSourceDialog(null) }
@@ -375,7 +379,12 @@ class SettingsActivity : AppCompatActivity() {
                     toast("Control port must be 1-65535")
                     return@setPositiveButton
                 }
-                val source = AudioSource(host, port, ctlHost.ifEmpty { null }, ctlPort)
+                val source = AudioSource(
+                    host, port, ctlHost.ifEmpty { null }, ctlPort,
+                    // editing keeps the deactivated/active state; a new source
+                    // starts active
+                    enabled = if (index != null && index in sourceItems.indices) sourceItems[index].enabled else true
+                )
                 if (index == null) sourceItems.add(source) else sourceItems[index] = source
                 Prefs.saveSources(this, sourceItems)
                 service?.applySettings(sourceItems, Prefs.getModelPath(this))
@@ -383,6 +392,18 @@ class SettingsActivity : AppCompatActivity() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+    }
+
+    /** Deactivates (or reactivates) a source without removing it from the
+     * list: a deactivated source stays configured but is not connected and
+     * not recognized until it is activated again. */
+    private fun toggleSource(index: Int) {
+        if (index !in sourceItems.indices) return
+        val s = sourceItems[index]
+        sourceItems[index] = s.copy(enabled = !s.enabled)
+        Prefs.saveSources(this, sourceItems)
+        service?.applySettings(sourceItems, Prefs.getModelPath(this))
+        refreshLists()
     }
 
     private fun deleteSource(index: Int) {

@@ -204,7 +204,7 @@
                 android:layout_height="wrap_content"
                 app:labelBold="true"
                 app:labelText="Audio sources (TCP, raw PCM s16le mono 16kHz)"
-                app:helpText="Each audio source is a TCP host pushing raw PCM (s16le mono 16 kHz) to the app; its audio is recognized and the text is relayed to the configured text servers. Add a source with the button below, tap an entry to edit it, or use the trash icon to remove it. A source may have an optional control endpoint for forwarding dialogue events — explained in the add/edit dialog." />
+                app:helpText="Each audio source is a TCP host pushing raw PCM (s16le mono 16 kHz) to the app; its audio is recognized and the text is relayed to the configured text servers. Add a source with the button below, tap an entry to edit it, use the power icon to deactivate it (it stays in the list but is not connected until activated again; deactivated entries are shown faded), or the trash icon to remove it. A source may have an optional control endpoint for forwarding dialogue events — explained in the add/edit dialog." />
 
             <Button
                 android:id="@+id/addSourceBtn"
@@ -216,7 +216,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:paddingTop="4dp"
-                android:text="Configured sources — tap an entry to edit it, the trash icon removes it:" />
+                android:text="Configured sources — tap an entry to edit it, the power icon deactivates / activates it, the trash icon removes it:" />
 
             <net.sletov.gigaamvoicerelay.WrapContentListView
                 android:id="@+id/settingsSourcesList"

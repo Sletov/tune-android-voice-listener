@@ -229,8 +229,11 @@ object Prefs {
                 val port = o.optInt("port", 6000)
                 val ctrlHost = o.optString("controlHost", "").trim().ifEmpty { null }
                 val ctrlPort = o.optInt("controlPort", 0).takeIf { it in 1..65535 }
+                // Deactivated sources are kept in the list but skipped by the
+                // service; missing key (older saves) = active.
+                val enabled = o.optBoolean("enabled", true)
                 if (host.isNotEmpty()) {
-                    out.add(AudioSource(host, port, ctrlHost, ctrlPort))
+                    out.add(AudioSource(host, port, ctrlHost, ctrlPort, enabled))
                 }
             }
         } catch (_: Throwable) {
@@ -253,6 +256,7 @@ object Prefs {
             val o = JSONObject()
             o.put("host", s.host)
             o.put("port", s.port)
+            o.put("enabled", s.enabled)
             if (s.hasControl()) {
                 o.put("controlHost", s.controlHost)
                 o.put("controlPort", s.controlPort)

@@ -10,12 +10,18 @@ package net.sletov.gigaamvoicerelay
  * relay server ends it — so the control host can react to dialogue events.
  * The relay also stays silent for such dialogues: the control host plays the
  * sounds instead.
+ *
+ * [enabled] deactivates a source without removing it: a deactivated source
+ * stays in the configured list (shown faded in Settings) but the service does
+ * not connect to it and does not recognize its audio until it is activated
+ * again.
  */
 data class AudioSource(
     val host: String,
     val port: Int,
     val controlHost: String? = null,
     val controlPort: Int? = null,
+    /** Active (connected + recognized) vs. deactivated (kept, not used). */
     val enabled: Boolean = true
 ) {
     fun key() = "$host:$port"
