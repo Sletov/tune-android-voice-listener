@@ -63,8 +63,8 @@ class MainActivity : AppCompatActivity() {
             trimHistory()
             renderLive()
             observe()
-            status.text = if (Prefs.getAppMode(this@MainActivity) == Prefs.AppMode.LISTENING) {
-                "Ready. Listening mode: Start streams the phone mic to TCP receivers (Settings → mode, ports)."
+            status.text = if (Prefs.getAppMode(this@MainActivity) == Prefs.AppMode.MICROPHONE) {
+                "Ready. Microphone mode: Start streams the phone mic to TCP receivers (Settings → mode, ports)."
             } else {
                 "Ready. Configure sources/model in Settings, then Start."
             }
@@ -152,10 +152,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderModelPath() {
-        // The model is only used in relay mode; listening mode shows its own
-        // summary instead (mic -> TCP stream + HTTP API, no model).
-        modelPathLabel.text = if (Prefs.getAppMode(this) == Prefs.AppMode.LISTENING) {
-            "Mode: listening — mic → TCP stream (port ${Prefs.getListenAudioPort(this)}), HTTP API (port ${Prefs.getListenHttpPort(this)}); no model"
+        // The model is only used in processor mode; microphone mode shows its
+        // own summary instead (mic -> TCP stream + HTTP API, no model).
+        modelPathLabel.text = if (Prefs.getAppMode(this) == Prefs.AppMode.MICROPHONE) {
+            "Mode: microphone — mic → TCP stream (port ${Prefs.getMicAudioPort(this)}), HTTP API (port ${Prefs.getMicHttpPort(this)}); no model"
         } else {
             "Model: ${Prefs.getModelPath(this)}"
         }

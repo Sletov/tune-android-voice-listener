@@ -57,10 +57,10 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var stopPortInput: EditText
     private lateinit var micCheckBox: CheckBox
     private lateinit var modeSpinner: Spinner
-    private lateinit var listenAudioPortInput: EditText
-    private lateinit var listenHttpPortInput: EditText
-    private lateinit var relaySettingsGroup: View
-    private lateinit var listeningSettingsGroup: View
+    private lateinit var micAudioPortInput: EditText
+    private lateinit var micHttpPortInput: EditText
+    private lateinit var processorSettingsGroup: View
+    private lateinit var microphoneSettingsGroup: View
     private lateinit var list: ListView
     private lateinit var serverList: ListView
 
@@ -114,13 +114,13 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     /**
-     * RECORD_AUDIO request launched when the user switches to listening mode
+     * RECORD_AUDIO request launched when the user switches to microphone mode
      * (the mode streams the phone microphone). The result only informs the
      * user; the service re-checks the permission when Start is pressed.
      */
-    private val listenPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    private val micModePermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) {
-            toast("Microphone permission is required for listening mode")
+            toast("Microphone permission is required for microphone mode")
         }
     }
 
@@ -135,10 +135,10 @@ class SettingsActivity : AppCompatActivity() {
         stopPortInput = findViewById(R.id.stopPortInput)
         micCheckBox = findViewById(R.id.usePhoneMicCheck)
         modeSpinner = findViewById(R.id.modeSpinner)
-        listenAudioPortInput = findViewById(R.id.listenAudioPortInput)
-        listenHttpPortInput = findViewById(R.id.listenHttpPortInput)
-        relaySettingsGroup = findViewById(R.id.relaySettingsGroup)
-        listeningSettingsGroup = findViewById(R.id.listeningSettingsGroup)
+        micAudioPortInput = findViewById(R.id.micAudioPortInput)
+        micHttpPortInput = findViewById(R.id.micHttpPortInput)
+        processorSettingsGroup = findViewById(R.id.processorSettingsGroup)
+        microphoneSettingsGroup = findViewById(R.id.microphoneSettingsGroup)
         list = findViewById(R.id.settingsSourcesList)
         serverList = findViewById(R.id.settingsServersList)
 
@@ -147,25 +147,25 @@ class SettingsActivity : AppCompatActivity() {
         endDialogueTimeoutInput.setText(Prefs.getEndDialogueTimeoutS(this).toString())
         stopPortInput.setText(Prefs.getStopCallbackPort(this).toString())
         volumeLevelInput.setText(Prefs.getVolumeLevel(this).toString())
-        listenAudioPortInput.setText(Prefs.getListenAudioPort(this).toString())
-        listenHttpPortInput.setText(Prefs.getListenHttpPort(this).toString())
+        micAudioPortInput.setText(Prefs.getMicAudioPort(this).toString())
+        micHttpPortInput.setText(Prefs.getMicHttpPort(this).toString())
         micCheckBox.isChecked = Prefs.getUsePhoneMic(this)
         // Operating mode selector: the app runs in exactly one mode at a time.
-        val modeNames = listOf("Listening (mic → TCP stream, no model)", "Relay (model → text servers)")
+        val modeNames = listOf("Microphone (mic → TCP stream, no model)", "Processor (model → text servers)")
         val modeAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, modeNames)
         modeAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         modeSpinner.adapter = modeAdapter
         val initialMode = Prefs.getAppMode(this)
-        modeSpinner.setSelection(if (initialMode == Prefs.AppMode.LISTENING) 0 else 1)
+        modeSpinner.setSelection(if (initialMode == Prefs.AppMode.MICROPHONE) 0 else 1)
         modeSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                val mode = if (position == 0) Prefs.AppMode.LISTENING else Prefs.AppMode.RELAY
+                val mode = if (position == 0) Prefs.AppMode.MICROPHONE else Prefs.AppMode.PROCESSOR
                 showModeSections(mode)
                 if (mode != Prefs.getAppMode(this@SettingsActivity)) {
                     Prefs.setAppMode(this@SettingsActivity, mode)
                     service?.applyAppMode(mode)
-                    if (mode == Prefs.AppMode.LISTENING && !hasRecordAudioPermission()) {
-                        listenPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    if (mode == Prefs.AppMode.MICROPHONE && !hasRecordAudioPermission()) {
+                        micModePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                     }
                 }
             }
@@ -230,8 +230,8 @@ class SettingsActivity : AppCompatActivity() {
         endDialogueTimeoutInput.doAfterTextChanged { scheduleAutoSave() }
         volumeLevelInput.doAfterTextChanged { scheduleAutoSave() }
         stopPortInput.doAfterTextChanged { scheduleAutoSave() }
-        listenAudioPortInput.doAfterTextChanged { scheduleAutoSave() }
-        listenHttpPortInput.doAfterTextChanged { scheduleAutoSave() }
+        micAudioPortInput.doAfterTextChanged { scheduleAutoSave() }
+        micHttpPortInput.doAfterTextChanged { scheduleAutoSave() }
     }
 
     // ------------------------------------------------------------------
@@ -243,11 +243,11 @@ class SettingsActivity : AppCompatActivity() {
         pendingSave?.let { saveHandler.removeCallbacks(it) }
         val save = Runnable {
             pendingSave = null
-            if (relaySettingsGroup.visibility == View.VISIBLE) {
-                persistRelayFields()
+            if (processorSettingsGroup.visibility == View.VISIBLE) {
+                persistProcessorFields()
             }
-            if (listeningSettingsGroup.visibility == View.VISIBLE) {
-                persistListeningPorts()
+            if (microphoneSettingsGroup.visibility == View.VISIBLE) {
+                persistMicrophonePorts()
             }
         }
         pendingSave = save
@@ -263,10 +263,10 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
-    /** Persists (and applies to the service) the scalar fields of the RELAY
+    /** Persists (and applies to the service) the scalar fields of the PROCESSOR
      * group. Invalid fields are reported with a toast and simply not
      * persisted; nothing is lost because the typed text stays in the field. */
-    private fun persistRelayFields() {
+    private fun persistProcessorFields() {
         Prefs.setModelPath(this, modelPathInput.text.toString().trim().ifEmpty { Prefs.defaultModelDir(this) })
 
         val silence = silencePauseInput.text.toString().trim().toIntOrNull()
@@ -302,21 +302,21 @@ class SettingsActivity : AppCompatActivity() {
         service?.applyStopCallbackPort(stopPort)
     }
 
-    /** Persists (and applies) the two listening-mode port fields. */
-    private fun persistListeningPorts() {
-        val audio = listenAudioPortInput.text.toString().trim().toIntOrNull()
+    /** Persists (and applies) the two microphone-mode port fields. */
+    private fun persistMicrophonePorts() {
+        val audio = micAudioPortInput.text.toString().trim().toIntOrNull()
         if (audio == null || audio !in 1..65535) {
             toast("Audio stream port must be 1-65535")
             return
         }
-        val http = listenHttpPortInput.text.toString().trim().toIntOrNull()
+        val http = micHttpPortInput.text.toString().trim().toIntOrNull()
         if (http == null || http !in 1..65535) {
             toast("HTTP API port must be 1-65535")
             return
         }
-        Prefs.setListenAudioPort(this, audio)
-        Prefs.setListenHttpPort(this, http)
-        service?.applyListenPorts(audio, http)
+        Prefs.setMicAudioPort(this, audio)
+        Prefs.setMicHttpPort(this, http)
+        service?.applyMicrophonePorts(audio, http)
     }
 
     /** Turns the phone-mic source on/off and persists the decision. */
@@ -562,8 +562,8 @@ class SettingsActivity : AppCompatActivity() {
      * is about to be hidden are not lost. */
     private fun showModeSections(mode: Prefs.AppMode) {
         flushAutoSave()
-        relaySettingsGroup.visibility = if (mode == Prefs.AppMode.RELAY) View.VISIBLE else View.GONE
-        listeningSettingsGroup.visibility = if (mode == Prefs.AppMode.LISTENING) View.VISIBLE else View.GONE
+        processorSettingsGroup.visibility = if (mode == Prefs.AppMode.PROCESSOR) View.VISIBLE else View.GONE
+        microphoneSettingsGroup.visibility = if (mode == Prefs.AppMode.MICROPHONE) View.VISIBLE else View.GONE
     }
 
     override fun onPause() {

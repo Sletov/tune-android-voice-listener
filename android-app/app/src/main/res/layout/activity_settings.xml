@@ -24,7 +24,7 @@
             android:layout_height="wrap_content"
             app:labelBold="true"
             app:labelText="Operating mode"
-            app:helpText="The app runs in exactly one mode at a time. Listening: the model is NOT used, the phone mic is streamed raw to TCP receivers, and POST /start (with an optional ?word=&lt;code word&gt;), /stop and /error on the HTTP port play the corresponding R2-D2 sounds. Relay: the model transcribes audio from sources and streams text to relay servers." />
+            app:helpText="The app runs in exactly one mode at a time. Microphone: the model is NOT used, the phone mic is streamed raw to TCP receivers, and POST /start (with an optional ?word=&lt;code word&gt;), /stop and /error on the HTTP port play the corresponding R2-D2 sounds. Processor: the model transcribes audio from sources and streams text to relay servers." />
 
         <Spinner
             android:id="@+id/modeSpinner"
@@ -38,9 +38,9 @@
             android:layout_marginBottom="8dp"
             android:background="#888888" />
 
-        <!-- ================= RELAY MODE ================= -->
+        <!-- ================= PROCESSOR MODE ================= -->
         <LinearLayout
-            android:id="@+id/relaySettingsGroup"
+            android:id="@+id/processorSettingsGroup"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical">
@@ -48,7 +48,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Relay mode — audio processing"
+                android:text="Processor mode — audio processing"
                 android:textStyle="bold" />
 
             <net.sletov.gigaamvoicerelay.HelpLabel
@@ -136,7 +136,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 app:labelText="Recognized audio volume level"
-                app:helpText="Playback volume of the R2-D2 signal sounds the app generates (code word / dialogue start, dialogue finished, error), in both relay and listening modes. Range 0.05-1.0, default 1.0." />
+                app:helpText="Playback volume of the R2-D2 signal sounds the app generates (code word / dialogue start, dialogue finished, error), in both processor and microphone modes. Range 0.05-1.0, default 1.0." />
 
             <EditText
                 android:id="@+id/volumeLevelInput"
@@ -257,9 +257,9 @@
                 android:dividerHeight="1dp" />
         </LinearLayout>
 
-        <!-- ================= LISTENING MODE ================= -->
+        <!-- ================= MICROPHONE MODE ================= -->
         <LinearLayout
-            android:id="@+id/listeningSettingsGroup"
+            android:id="@+id/microphoneSettingsGroup"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
@@ -269,8 +269,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 app:labelBold="true"
-                app:labelText="Listening mode — mic streaming"
-                app:helpText="The model is NOT used. The phone microphone is captured (16 kHz mono s16le) and streamed to every receiver that connects to the audio stream port below — a receiver connects itself (e.g. another phone running the app in relay mode with this host:port as its source). POST /start (with an optional ?word=&lt;code word&gt;), POST /stop and POST /error on the HTTP API port play the code-word / dialogue-start, dialogue-finished and error R2-D2 sounds." />
+                app:labelText="Microphone mode — audio streaming"
+                app:helpText="The model is NOT used. The phone microphone is captured (16 kHz mono s16le) and streamed to every receiver that connects to the audio stream port below — a receiver connects itself (e.g. another phone running the app in processor mode with this host:port as its source). POST /start (with an optional ?word=&lt;code word&gt;), POST /stop and POST /error on the HTTP API port play the code-word / dialogue-start, dialogue-finished and error R2-D2 sounds." />
 
             <net.sletov.gigaamvoicerelay.HelpLabel
                 android:layout_width="match_parent"
@@ -280,7 +280,7 @@
                 app:helpText="Port on which the captured microphone audio is streamed to receivers (receivers connect themselves; default 6001)." />
 
             <EditText
-                android:id="@+id/listenAudioPortInput"
+                android:id="@+id/micAudioPortInput"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:hint="6001"
@@ -295,7 +295,7 @@
                 app:helpText="Port on which the app listens for POST /start (plays the code-word sound when ?word=&lt;word&gt; is given, otherwise the dialogue-start sound), POST /stop (dialogue-finished sound) and POST /error (error sound); default 8081." />
 
             <EditText
-                android:id="@+id/listenHttpPortInput"
+                android:id="@+id/micHttpPortInput"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:hint="8081"

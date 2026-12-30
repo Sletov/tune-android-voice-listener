@@ -9,8 +9,8 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 /**
- * R2-D2 style signal sounds shared by BOTH operating modes (relay and
- * listening), so the same event always sounds the same wherever it is
+ * R2-D2 style signal sounds shared by BOTH operating modes (processor and
+ * microphone), so the same event always sounds the same wherever it is
  * played.
  *
  * Every code word gets its own deterministic sound, computed by an
@@ -31,11 +31,12 @@ import kotlin.math.sin
  * platform randomness), so the same word always produces the same sound —
  * on any device, in either mode, at any time.
  *
- * When the spec is computed: the relay precomputes the specs of all
- * configured code words when it starts (TextRelay.warmupCodeWordSounds).
- * The listening device does not know the words in advance (they arrive
- * with POST /start?word=...), so it computes the spec of the received word
- * with the SAME algorithm — the result is identical to the relay's.
+ * When the spec is computed: the processor phone precomputes the specs of
+ * all configured code words when it starts (TextRelay.warmupCodeWordSounds).
+ * The microphone-mode device does not know the words in advance (they
+ * arrive with POST /start?word=...), so it computes the spec of the received
+ * word with the SAME algorithm — the result is identical to the processor
+ * phone's.
  */
 object R2d2Sounds {
     private const val TAG = "GigaAMR2d2"

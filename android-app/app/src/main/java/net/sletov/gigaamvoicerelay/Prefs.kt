@@ -13,22 +13,28 @@ object Prefs {
     private const val KEY_TEXT_SERVERS = "text_servers_json"
     private const val KEY_USE_PHONE_MIC = "use_phone_mic"
     private const val KEY_APP_MODE = "app_mode"
-    private const val KEY_LISTEN_AUDIO_PORT = "listen_audio_port"
-    private const val KEY_LISTEN_HTTP_PORT = "listen_http_port"
+    private const val KEY_MIC_AUDIO_PORT = "mic_audio_port"
+    private const val KEY_MIC_HTTP_PORT = "mic_http_port"
     private const val KEY_VOLUME_LEVEL = "volume_level"
+
+    // Legacy keys from before the mode rename (relay/listening ->
+    // processor/microphone): read as a fallback, removed on the next save.
+    private const val LEGACY_KEY_LISTEN_AUDIO_PORT = "listen_audio_port"
+    private const val LEGACY_KEY_LISTEN_HTTP_PORT = "listen_http_port"
 
     /**
      * Operating mode. The app runs in exactly one mode at a time:
-     *  - [RELAY]: the model transcribes audio from sources and streams text to
-     *    relay servers (the classic behavior);
-     *  - [LISTENING]: the model is NOT used; the phone microphone is streamed
-     *    raw to TCP receivers, with a small HTTP API for /stop and /error.
+     *  - [PROCESSOR]: the model transcribes audio from sources and streams
+     *    text to relay servers (the classic behavior);
+     *  - [MICROPHONE]: the model is NOT used; the phone microphone is
+     *    streamed raw to TCP receivers, with a small HTTP API for /stop
+     *    and /error.
      * Selected in Settings; switching restarts the service.
      */
-    enum class AppMode { RELAY, LISTENING }
+    enum class AppMode { PROCESSOR, MICROPHONE }
 
-    /** Default mode: relay (processing). */
-    val DEFAULT_APP_MODE = AppMode.RELAY
+    /** Default mode: processor (audio processing). */
+    val DEFAULT_APP_MODE = AppMode.PROCESSOR
 
     fun getAppMode(context: Context): AppMode {
         val sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -36,7 +42,12 @@ object Prefs {
         return try {
             AppMode.valueOf(name)
         } catch (_: Throwable) {
-            DEFAULT_APP_MODE
+            // Legacy values persisted before the mode rename
+            when (name) {
+                "RELAY" -> AppMode.PROCESSOR
+                "LISTENING" -> AppMode.MICROPHONE
+                else -> DEFAULT_APP_MODE
+            }
         }
     }
 
@@ -46,43 +57,53 @@ object Prefs {
     }
 
     /**
-     * Listening mode: TCP port on which the captured microphone audio is
+     * Microphone mode: TCP port on which the captured microphone audio is
      * streamed to receivers (raw 16 kHz mono s16le PCM). Receivers connect
      * themselves. Defaults to 6001.
      */
-    const val DEFAULT_LISTEN_AUDIO_PORT = 6001
+    const val DEFAULT_MIC_AUDIO_PORT = 6001
 
-    fun getListenAudioPort(context: Context): Int {
+    fun getMicAudioPort(context: Context): Int {
         val sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-        val v = sp.getInt(KEY_LISTEN_AUDIO_PORT, DEFAULT_LISTEN_AUDIO_PORT)
-        return if (v in 1..65535) v else DEFAULT_LISTEN_AUDIO_PORT
+        // Fallback: pre-rename "listen_audio_port" key
+        val v = if (sp.contains(KEY_MIC_AUDIO_PORT)) {
+            sp.getInt(KEY_MIC_AUDIO_PORT, DEFAULT_MIC_AUDIO_PORT)
+        } else {
+            sp.getInt(LEGACY_KEY_LISTEN_AUDIO_PORT, DEFAULT_MIC_AUDIO_PORT)
+        }
+        return if (v in 1..65535) v else DEFAULT_MIC_AUDIO_PORT
     }
 
-    fun setListenAudioPort(context: Context, port: Int) {
+    fun setMicAudioPort(context: Context, port: Int) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-            .edit().putInt(KEY_LISTEN_AUDIO_PORT, port).apply()
+            .edit().putInt(KEY_MIC_AUDIO_PORT, port).remove(LEGACY_KEY_LISTEN_AUDIO_PORT).apply()
     }
 
     /**
-     * Listening mode: TCP port on which the app listens for HTTP API requests
+     * Microphone mode: TCP port on which the app listens for HTTP API requests
      * (POST /stop, POST /error). Defaults to 8081.
      */
-    const val DEFAULT_LISTEN_HTTP_PORT = 8081
+    const val DEFAULT_MIC_HTTP_PORT = 8081
 
-    fun getListenHttpPort(context: Context): Int {
+    fun getMicHttpPort(context: Context): Int {
         val sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-        val v = sp.getInt(KEY_LISTEN_HTTP_PORT, DEFAULT_LISTEN_HTTP_PORT)
-        return if (v in 1..65535) v else DEFAULT_LISTEN_HTTP_PORT
+        // Fallback: pre-rename "listen_http_port" key
+        val v = if (sp.contains(KEY_MIC_HTTP_PORT)) {
+            sp.getInt(KEY_MIC_HTTP_PORT, DEFAULT_MIC_HTTP_PORT)
+        } else {
+            sp.getInt(LEGACY_KEY_LISTEN_HTTP_PORT, DEFAULT_MIC_HTTP_PORT)
+        }
+        return if (v in 1..65535) v else DEFAULT_MIC_HTTP_PORT
     }
 
-    fun setListenHttpPort(context: Context, port: Int) {
+    fun setMicHttpPort(context: Context, port: Int) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-            .edit().putInt(KEY_LISTEN_HTTP_PORT, port).apply()
+            .edit().putInt(KEY_MIC_HTTP_PORT, port).remove(LEGACY_KEY_LISTEN_HTTP_PORT).apply()
     }
 
     /**
      * Playback volume level (0.05..1.0) for sounds the app generates:
-     * "dialogue finished" and "error" tones in listening mode. Default 1.0.
+     * "dialogue finished" and "error" tones in microphone mode. Default 1.0.
      */
     const val DEFAULT_VOLUME_LEVEL = 1.0
 

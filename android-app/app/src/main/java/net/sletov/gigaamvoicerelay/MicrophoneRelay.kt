@@ -19,23 +19,23 @@ import java.net.Socket
 import java.net.URLDecoder
 
 /**
- * Listening mode: the phone's own microphone is captured and streamed raw —
+ * Microphone mode: the phone's own microphone is captured and streamed raw —
  * the model is NOT used — to every TCP receiver that connects to [audioPort]
- * (typically another phone running the app in relay mode), while a small HTTP
- * API on [httpPort] accepts control requests:
+ * (typically another phone running the app in processor mode), while a small
+ * HTTP API on [httpPort] accepts control requests:
  *
  *  - POST /start → play the "dialogue started" sound; with an optional
  *    URL-encoded `?word=<code word>` query parameter, play that word's
- *    deterministic R2-D2 sound instead (same algorithm as the relay —
- *    [R2d2Sounds] — so the same word sounds the same in both modes)
+ *    deterministic R2-D2 sound instead (same algorithm as processor mode
+ *    uses — [R2d2Sounds] — so the same word sounds the same in both modes)
  *  - POST /stop  → play the "dialogue finished" sound
  *  - POST /error → play the "error" sound
  *
  * Audio format pushed to receivers: 16 kHz, 16-bit signed, mono little-endian
- * PCM — exactly the format a relay-mode TCP source feeds, so a receiver can
- * point its configured source at this stream as-is.
+ * PCM — exactly the format a processor-mode TCP source feeds, so a receiver
+ * can point its configured source at this stream as-is.
  */
-class ListeningRelay(
+class MicrophoneRelay(
     private val audioPort: Int,
     private val httpPort: Int,
     volumeLevel: Double,
@@ -54,7 +54,7 @@ class ListeningRelay(
         volumeLevel = level.coerceIn(0.05, 1.0)
     }
 
-    /** The ports this relay was created with (for change detection). */
+    /** The ports this engine was created with (for change detection). */
     fun ports(): Pair<Int, Int> = audioPort to httpPort
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -73,7 +73,7 @@ class ListeningRelay(
         running = true
         launchServers()
         launchCapture()
-        onLog("listening mode: started (audio stream :$audioPort, HTTP API :$httpPort)")
+        onLog("microphone mode: started (audio stream :$audioPort, HTTP API :$httpPort)")
     }
 
     fun stop() {
@@ -91,7 +91,7 @@ class ListeningRelay(
             }
             receivers.clear()
         }
-        onLog("listening mode: stopped")
+        onLog("microphone mode: stopped")
     }
 
     private fun launchServers() {
@@ -99,7 +99,7 @@ class ListeningRelay(
             try {
                 ServerSocket(audioPort).use { server ->
                     audioServer = server
-                    onLog("listening mode: audio stream server on :$audioPort")
+                    onLog("microphone mode: audio stream server on :$audioPort")
                     while (isActive) {
                         val sock = server.accept()
                         launch { handleReceiver(sock) }
@@ -107,21 +107,21 @@ class ListeningRelay(
                 }
             } catch (t: Throwable) {
                 // Socket closed on stop() is expected; a bind failure is not.
-                if (running) onLog("listening mode: audio stream server failed on :$audioPort — ${t.message}")
+                if (running) onLog("microphone mode: audio stream server failed on :$audioPort — ${t.message}")
             }
         }
         scope.launch {
             try {
                 ServerSocket(httpPort).use { server ->
                     httpServer = server
-                    onLog("listening mode: HTTP API server on :$httpPort")
+                    onLog("microphone mode: HTTP API server on :$httpPort")
                     while (isActive) {
                         val sock = server.accept()
                         launch { handleHttp(sock) }
                     }
                 }
             } catch (t: Throwable) {
-                if (running) onLog("listening mode: HTTP API server failed on :$httpPort — ${t.message}")
+                if (running) onLog("microphone mode: HTTP API server failed on :$httpPort — ${t.message}")
             }
         }
     }
@@ -132,7 +132,7 @@ class ListeningRelay(
             val rate = 16000
             val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             if (minBuf <= 0) {
-                onLog("listening mode: mic unavailable (invalid buffer size $minBuf)")
+                onLog("microphone mode: mic unavailable (invalid buffer size $minBuf)")
                 running = false
                 onCaptureFailed()
                 return@launch
@@ -146,7 +146,7 @@ class ListeningRelay(
             } catch (_: Throwable) {
                 null
             } ?: run {
-                // Fallback to the plain MIC source, like the relay-mode mic.
+                // Fallback to the plain MIC source, like the processor-mode mic.
                 try {
                     AudioRecord(
                         MediaRecorder.AudioSource.MIC,
@@ -158,7 +158,7 @@ class ListeningRelay(
                 }
             }
             if (record == null || record.state != AudioRecord.STATE_INITIALIZED) {
-                onLog("listening mode: microphone capture failed to initialize")
+                onLog("microphone mode: microphone capture failed to initialize")
                 running = false
                 onCaptureFailed()
                 return@launch
@@ -166,13 +166,13 @@ class ListeningRelay(
             try {
                 record.startRecording()
             } catch (t: Throwable) {
-                onLog("listening mode: mic capture failed: ${t.message}")
+                onLog("microphone mode: mic capture failed: ${t.message}")
                 try { record.release() } catch (_: Throwable) {}
                 running = false
                 onCaptureFailed()
                 return@launch
             }
-            onLog("listening mode: capturing microphone")
+            onLog("microphone mode: capturing microphone")
             val buf = ShortArray(1600)
             try {
                 while (isActive) {
@@ -185,7 +185,7 @@ class ListeningRelay(
             } finally {
                 try { record.stop() } catch (_: Throwable) {}
                 try { record.release() } catch (_: Throwable) {}
-                onLog("listening mode: microphone capture stopped")
+                onLog("microphone mode: microphone capture stopped")
             }
         }
     }
@@ -200,7 +200,7 @@ class ListeningRelay(
             try { sock.close() } catch (_: Throwable) {}
             return
         }
-        onLog("listening mode: receiver connected (${receiver.socket.inetAddress?.hostAddress ?: "?"})")
+        onLog("microphone mode: receiver connected (${receiver.socket.inetAddress?.hostAddress ?: "?"})")
         try {
             // Receivers send nothing; drain their input so a clean close ends
             // the loop. stop() closes the socket, which unblocks this read.
@@ -213,7 +213,7 @@ class ListeningRelay(
         } finally {
             synchronized(receiverLock) { receivers.remove(receiver) }
             try { receiver.socket.close() } catch (_: Throwable) {}
-            onLog("listening mode: receiver disconnected")
+            onLog("microphone mode: receiver disconnected")
         }
     }
 
@@ -258,11 +258,11 @@ class ListeningRelay(
                 val body = when {
                     method == "POST" && path == "/start" -> {
                         val word = params["word"]
-                        onLog("listening mode: playing start sound${if (!word.isNullOrBlank()) " for code word '$word'" else ""}")
+                        onLog("microphone mode: playing start sound${if (!word.isNullOrBlank()) " for code word '$word'" else ""}")
                         if (!word.isNullOrBlank()) {
-                            // the relay forwarded the detected code word: play
-                            // its deterministic R2-D2 sound (same algorithm as
-                            // the relay uses — R2d2Sounds)
+                            // the processor-mode phone forwarded the detected
+                            // code word: play its deterministic R2-D2 sound
+                            // (same algorithm as processor mode uses — R2d2Sounds)
                             R2d2Sounds.playWord(word, volumeLevel, "start", toneLock)
                             "code-word start sound played (word '$word')"
                         } else {
@@ -271,12 +271,12 @@ class ListeningRelay(
                         }
                     }
                     method == "POST" && path == "/stop" -> {
-                        onLog("listening mode: playing dialogue-finished sound")
+                        onLog("microphone mode: playing dialogue-finished sound")
                         R2d2Sounds.play(R2d2Sounds.DONE, volumeLevel, "stop", toneLock)
                         "dialogue end sound played"
                     }
                     method == "POST" && path == "/error" -> {
-                        onLog("listening mode: playing error sound")
+                        onLog("microphone mode: playing error sound")
                         R2d2Sounds.play(R2d2Sounds.ERROR, volumeLevel, "error", toneLock)
                         "error sound played"
                     }

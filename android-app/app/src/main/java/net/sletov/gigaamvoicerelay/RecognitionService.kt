@@ -33,14 +33,14 @@ import kotlin.math.sqrt
  * Foreground service with two mutually exclusive operating modes
  * (Prefs.AppMode, selected in Settings):
  *
- *  - RELAY (processing): holds the ONNX recognizer, maintains TCP connections
+ *  - PROCESSOR: holds the ONNX recognizer, maintains TCP connections
  *    to 1..N audio sources (raw PCM s16le mono 16k), optionally captures the
  *    phone's own microphone as an extra source (key "mic", see
  *    Prefs.getUsePhoneMic), transcribes the audio and feeds the text to the
  *    configured relay servers / UI.
- *  - LISTENING: the model is NOT used; the phone microphone is streamed raw
+ *  - MICROPHONE: the model is NOT used; the phone microphone is streamed raw
  *    to TCP receivers that connect to the configured audio port
- *    (ListeningRelay), while a small HTTP API accepts POST /stop and
+ *    (MicrophoneRelay), while a small HTTP API accepts POST /stop and
  *    POST /error (each plays a sound).
  *
  * Switching modes in Settings restarts the service in the new mode
@@ -113,14 +113,14 @@ class RecognitionService : Service() {
     // mic joins the TCP sources as an extra source with key MIC_SOURCE_KEY
     @Volatile private var usePhoneMic: Boolean = false
 
-    // operating mode (RELAY / LISTENING); the app runs in exactly one mode
+    // operating mode (PROCESSOR / MICROPHONE); the app runs in exactly one mode
     @Volatile private var appMode: Prefs.AppMode = Prefs.DEFAULT_APP_MODE
 
-    // listening-mode engine: mic -> TCP receivers + HTTP /stop /error API
-    private lateinit var listeningRelay: ListeningRelay
+    // microphone-mode engine: mic -> TCP receivers + HTTP /stop /error API
+    private lateinit var microphoneRelay: MicrophoneRelay
 
     // sourceKey -> control endpoint (host, port) for /stop and /error
-    // forwarding (relay mode); only sources with a control endpoint appear
+    // forwarding (processor mode); only sources with a control endpoint appear
     private val sourceControlPorts = ConcurrentHashMap<String, Pair<String, Int>>()
 
     // relays finalized transcript lines to configured text servers (code words -> dialogue)
@@ -142,7 +142,7 @@ class RecognitionService : Service() {
             onSourceControl = { sourceKey, endpoint, codeWord -> notifySourceControl(sourceKey, endpoint, codeWord) },
             // a source with a control endpoint gets the dialogue events
             // forwarded (/start, /stop, /error) and plays the sounds itself,
-            // so the relay stays silent for its dialogues
+            // so this phone stays silent for its dialogues
             sourceHasControl = { sourceKey -> sourceKey != null && sourceControlPorts.containsKey(sourceKey) }
         )
         textRelay.setServers(Prefs.getTextServers(this))
@@ -150,36 +150,36 @@ class RecognitionService : Service() {
         textRelay.setStopCallbackPort(Prefs.getStopCallbackPort(this))
         textRelay.setVolumeLevel(Prefs.getVolumeLevel(this))
         textRelay.start()
-        listeningRelay = createListeningRelay(
-            Prefs.getListenAudioPort(this),
-            Prefs.getListenHttpPort(this)
+        microphoneRelay = createMicrophoneRelay(
+            Prefs.getMicAudioPort(this),
+            Prefs.getMicHttpPort(this)
         )
     }
 
-    private fun createListeningRelay(audioPort: Int, httpPort: Int) = ListeningRelay(
+    private fun createMicrophoneRelay(audioPort: Int, httpPort: Int) = MicrophoneRelay(
         audioPort = audioPort,
         httpPort = httpPort,
         volumeLevel = Prefs.getVolumeLevel(this),
         onLog = { msg -> emit("system", msg, true) },
         onCaptureFailed = {
-            emit("system", "Listening mode stopped: microphone capture failed", true)
+            emit("system", "Microphone mode stopped: microphone capture failed", true)
             running = false
             updateNotif("Stopped")
         }
     )
 
     /**
-     * Apply new listening-mode ports: when listening mode is running, the
+     * Apply new microphone-mode ports: when microphone mode is running, the
      * streaming/HTTP servers are restarted on the new ports. No-op otherwise.
      */
-    fun applyListenPorts(audioPort: Int, httpPort: Int) {
-        if (appMode != Prefs.AppMode.LISTENING || !running) return
-        val (curAudio, curHttp) = listeningRelay.ports()
+    fun applyMicrophonePorts(audioPort: Int, httpPort: Int) {
+        if (appMode != Prefs.AppMode.MICROPHONE || !running) return
+        val (curAudio, curHttp) = microphoneRelay.ports()
         if (curAudio == audioPort && curHttp == httpPort) return
-        DiagLog.log("applyListenPorts: $curAudio:$curHttp -> $audioPort:$httpPort")
-        listeningRelay.stop()
-        listeningRelay = createListeningRelay(audioPort, httpPort)
-        listeningRelay.start()
+        DiagLog.log("applyMicrophonePorts: $curAudio:$curHttp -> $audioPort:$httpPort")
+        microphoneRelay.stop()
+        microphoneRelay = createMicrophoneRelay(audioPort, httpPort)
+        microphoneRelay.start()
     }
 
     /** Rebuild the sourceKey -> control-endpoint map from the configured sources. */
@@ -219,8 +219,8 @@ class RecognitionService : Service() {
 
     fun startAll() {
         if (running) return
-        if (appMode == Prefs.AppMode.LISTENING) {
-            startListeningMode()
+        if (appMode == Prefs.AppMode.MICROPHONE) {
+            startMicrophoneMode()
             return
         }
         val sourcesSnapshot = sources.toList()
@@ -244,34 +244,34 @@ class RecognitionService : Service() {
         textRelay.startStopServer()
         val total = sources.size + if (usePhoneMic) 1 else 0
         emit("system", "Recognition started. Sources: $total", true)
-        updateNotif("Listening $total source(s)")
+        updateNotif("Processing $total source(s)")
     }
 
     /**
-     * Listening mode: stream the phone microphone to TCP receivers and serve
+     * Microphone mode: stream the phone microphone to TCP receivers and serve
      * the /stop and /error HTTP API (no model involved). Requires the
      * RECORD_AUDIO runtime permission.
      */
-    private fun startListeningMode() {
-        DiagLog.log("startListeningMode: audioPort=${Prefs.getListenAudioPort(this)} httpPort=${Prefs.getListenHttpPort(this)}")
+    private fun startMicrophoneMode() {
+        DiagLog.log("startMicrophoneMode: audioPort=${Prefs.getMicAudioPort(this)} httpPort=${Prefs.getMicHttpPort(this)}")
         if (!hasMicrophonePermission()) {
             emit("system", "Microphone permission not granted — grant it in Settings", true)
             return
         }
         running = true
-        listeningRelay.start()
+        microphoneRelay.start()
         emit(
             "system",
-            "Listening mode started. Mic streams to receivers on port ${Prefs.getListenAudioPort(this)}, HTTP API (/stop, /error) on port ${Prefs.getListenHttpPort(this)}",
+            "Microphone mode started. Mic streams to receivers on port ${Prefs.getMicAudioPort(this)}, HTTP API (/stop, /error) on port ${Prefs.getMicHttpPort(this)}",
             true
         )
-        updateNotif("Listening mode")
+        updateNotif("Microphone mode")
     }
 
     fun stopAll() {
         DiagLog.log("stopAll")
         running = false
-        listeningRelay.stop()
+        microphoneRelay.stop()
         jobs.values.forEach { it.cancel() }
         jobs.clear()
         val toClose = recognizers.values.toList()
@@ -288,7 +288,7 @@ class RecognitionService : Service() {
         textRelay.stopStopServer()
         emit(
             "system",
-            if (appMode == Prefs.AppMode.LISTENING) "Listening mode stopped." else "Recognition stopped.",
+            if (appMode == Prefs.AppMode.MICROPHONE) "Microphone mode stopped." else "Recognition stopped.",
             true
         )
         updateNotif("Stopped")
@@ -299,7 +299,7 @@ class RecognitionService : Service() {
     fun applySettings(sources: List<AudioSource>, modelPath: String) {
         modelDirPath = modelPath
         setSources(sources)
-        if (appMode == Prefs.AppMode.LISTENING) return // sources are relay-mode only
+        if (appMode == Prefs.AppMode.MICROPHONE) return // sources are processor-mode only
         val wasRunning = running
         if (wasRunning) stopAll()
         if (wasRunning) startAll()
@@ -331,7 +331,7 @@ class RecognitionService : Service() {
         textRelay.setStopCallbackPort(port)
     }
 
-    /** Current operating mode (RELAY / LISTENING). */
+    /** Current operating mode (PROCESSOR / MICROPHONE). */
     fun getAppMode(): Prefs.AppMode = appMode
 
     /**
@@ -352,15 +352,15 @@ class RecognitionService : Service() {
 
     /** Apply a new sound volume level immediately (all app-generated sounds). */
     fun applyVolumeLevel(level: Double) {
-        listeningRelay.setVolumeLevel(level)
+        microphoneRelay.setVolumeLevel(level)
         textRelay.setVolumeLevel(level)
     }
 
     /**
      * Forwards a dialogue event (POST /start, /stop or /error) to the control
-     * endpoint configured for the audio source that feeds the dialogue (relay
+     * endpoint configured for the audio source that feeds the dialogue (processor
      * mode). For /start the detected code word is appended as a URL-encoded
-     * `?word=...` query parameter, so the control host (a listening-mode
+     * `?word=...` query parameter, so the control host (a microphone-mode
      * device) can play the word's deterministic R2-D2 sound. Best effort: up
      * to 3 attempts with a short delay; failures are reported to the UI but
      * never crash the service.

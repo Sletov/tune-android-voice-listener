@@ -55,11 +55,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * delay; if all attempts fail, the dialogue with that server is terminated.
  *
  * Audio signals (R2-D2 style frequency warbles, shared engine [R2d2Sounds]
- * with listening mode — the same event sounds the same in both modes):
+ * with microphone mode — the same event sounds the same in both modes):
  *  - code word detected: a deterministic sound computed from the detected
  *    code word itself (algorithm in [R2d2Sounds]: word -> hash -> PRNG ->
  *    blip sequence; no per-word sound is hardcoded anywhere). The specs of
- *    all configured code words are precomputed when the relay starts
+ *    all configured code words are precomputed when the text relay starts
  *    ([warmupCodeWordSounds]);
  *  - dialogue finished (server's POST /stop or a stop word): a rising
  *    three-step chirp run;
@@ -67,9 +67,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  *    descending wail.
  *
  * When the audio source feeding a dialogue has a control endpoint, the
- * dialogue events (/start, /stop, /error) are forwarded to it and the relay
- * stays silent for that dialogue (the control host plays the sounds instead);
- * see [sourceHasControl] and [playSignalUnlessSourceControlled].
+ * dialogue events (/start, /stop, /error) are forwarded to it and the
+ * processor phone stays silent for that dialogue (the control host plays
+ * the sounds instead); see [sourceHasControl] and [playSignalUnlessSourceControlled].
  */
 class TextRelay(
     private val onStatus: (String) -> Unit = {},
@@ -78,7 +78,7 @@ class TextRelay(
      * feeds the dialogue. Arguments: the source key ("host:port"), the
      * endpoint ("start", "stop" or "error") and — for "start" only — the
      * detected code word (null otherwise), so the control host can play the
-     * word's sound (the listening device receives it as /start?word=...). The
+     * word's sound (the microphone-mode device receives it as /start?word=...). The
      * callback owner (RecognitionService) maps the key to the source's
      * configured control port and performs the POST. Null = no forwarding.
      */
@@ -87,9 +87,9 @@ class TextRelay(
      * True when the audio source identified by [sourceKey] has a control
      * endpoint (controlHost:controlPort) configured. When it does, the
      * dialogue sounds are played by that control host (it receives the
-     * forwarded /start, /stop and /error), so the relay stays silent for this
-     * dialogue instead of double-playing them. Default: never (all sounds stay
-     * on the relay).
+     * forwarded /start, /stop and /error), so the processor phone stays
+     * silent for this dialogue instead of double-playing them. Default: never
+     * (all sounds stay on the processor phone).
      */
     private val sourceHasControl: (String?) -> Boolean = { false },
 ) {
@@ -111,7 +111,7 @@ class TextRelay(
      *  recognized speech started this dialogue; used to forward the dialogue
      *  events (/start on detection, inbound /stop and /error) to the source's
      *  control port and to decide whether the dialogue sounds are played on
-     *  the relay or left to the control host (see sourceHasControl). */
+     *  the processor phone or left to the control host (see sourceHasControl). */
     private data class ActiveDialogue(val server: TextServer, val dialogueId: String, val sourceKey: String? = null)
 
     // Idle-timeout for the active dialogue: if no new text arrives within
@@ -536,8 +536,9 @@ class TextRelay(
         if (match != null) {
             Log.i(TAG, "code word '${match.word}' detected (streaming) -> ${match.server.key()}")
             // tell the source's control endpoint that a dialogue is starting
-            // (it plays the start sound there); the relay stays silent when the
-            // source has a control host (see playSignalUnlessSourceControlled)
+            // (it plays the start sound there); the processor phone stays
+            // silent when the source has a control host
+            // (see playSignalUnlessSourceControlled)
             playSignalUnlessSourceControlled(Signal.CODE_WORD, sourceKey, match.word) // requirement 7
             onStatus("code word '${match.word}' detected, starting dialogue with ${match.server.key()}")
             return StreamCheckResult.DIALOGUE_STARTED
@@ -649,8 +650,8 @@ class TextRelay(
         val match = findCodeWordMatch(line) ?: return
         Log.i(TAG, "code word '${match.word}' detected -> ${match.server.key()}")
         // tell the source's control endpoint that a dialogue is starting (it
-        // plays the start sound there); the relay stays silent when the source
-        // has a control host (see playSignalUnlessSourceControlled)
+        // plays the start sound there); the processor phone stays silent when
+        // the source has a control host (see playSignalUnlessSourceControlled)
         playSignalUnlessSourceControlled(Signal.CODE_WORD, sourceKey, match.word) // requirement 7
         onStatus("code word '${match.word}' detected, starting dialogue with ${match.server.key()}")
         val dialogueId = startDialogue(match.server, sourceKey) ?: return
@@ -834,8 +835,9 @@ class TextRelay(
             return
         }
         endDialogue("server sent POST /stop — dialogue with ${active.server.key()} finished")
-        // plays the "finished" sound on the relay, or forwards /stop to the
-        // source's control host when it has one (the control host plays it)
+        // plays the "finished" sound on the processor phone, or forwards
+        // /stop to the source's control host when it has one (the control
+        // host plays it)
         playSignalUnlessSourceControlled(Signal.DIALOGUE_DONE, active.sourceKey)
     }
 
@@ -933,16 +935,16 @@ class TextRelay(
 
     /**
      * Deterministic code-word sound specs, keyed by the normalized word.
-     * Precomputed for all configured code words when the relay starts
+     * Precomputed for all configured code words when the text relay starts
      * ([warmupCodeWordSounds]); computed on demand for any other word. The
-     * algorithm lives in [R2d2Sounds] and is shared with listening mode, so
+     * algorithm lives in [R2d2Sounds] and is shared with microphone mode, so
      * the same word sounds the same everywhere.
      */
     private val soundSpecs = ConcurrentHashMap<String, R2d2Sounds.Spec>()
 
     /**
      * Precomputes the R2-D2 sound specs of all configured code words — called
-     * when the relay starts (and whenever the server list changes), so the
+     * when the text relay starts (and whenever the server list changes), so the
      * sound of a code word is ready the moment it is detected. The specs are
      * pure deterministic computations (word -> hash -> PRNG -> blips), so
      * warming up only caches them and validates the words.
@@ -965,17 +967,17 @@ class TextRelay(
         }
 
     /**
-     * Plays [signal] on the relay unless the audio source feeding the dialogue
-     * has a control endpoint. When the source has one, the corresponding event
-     * (/start, /stop, /error) is forwarded to its control host, which plays
-     * the sound there — so the relay stays silent for this dialogue instead of
-     * double-playing it. [sourceKey] identifies the source of the dialogue the
-     * signal belongs to.
+     * Plays [signal] on the processor phone unless the audio source feeding
+     * the dialogue has a control endpoint. When the source has one, the
+     * corresponding event (/start, /stop, /error) is forwarded to its control
+     * host, which plays the sound there — so the processor phone stays
+     * silent for this dialogue instead of double-playing it. [sourceKey]
+     * identifies the source of the dialogue the signal belongs to.
      */
     private fun playSignalUnlessSourceControlled(signal: Signal, sourceKey: String?, codeWord: String? = null) {
         val key = sourceKey
         if (key != null && runCatching { sourceHasControl(key) }.getOrDefault(false)) {
-            Log.d(TAG, "signal $signal not played on relay: source $key has a control host — forwarding /${signalEndpoint(signal)} instead")
+            Log.d(TAG, "signal $signal not played locally: source $key has a control host — forwarding /${signalEndpoint(signal)} instead")
             forwardSourceControl(key, signalEndpoint(signal), codeWord)
             return
         }
@@ -992,7 +994,7 @@ class TextRelay(
 
     /**
      * Plays a short R2-D2 style signal on the media stream via the shared
-     * engine [R2d2Sounds] (the same synthesis listening mode uses, so the
+     * engine [R2d2Sounds] (the same synthesis microphone mode uses, so the
      * sounds are identical in both modes): CODE_WORD uses the deterministic
      * spec of the detected code word (generic pair when no word is known),
      * DIALOGUE_DONE / DIALOGUE_ERROR use the generic sequences. Runs on a
