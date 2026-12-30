@@ -151,7 +151,14 @@ class TextRelay(
      *  streamed word-by-word) or a batch of streaming words. [sourceKey] on a
      *  line identifies the audio source it came from (dialogue bookkeeping). */
     private sealed class RelayItem {
-        class Line(val text: String, val sent: Int, val sourceKey: String? = null) : RelayItem()
+        class Line(
+            val text: String,
+            val sent: Int,
+            val sourceKey: String? = null,
+            // true when the streaming check already fired /start for the
+            // utterance this line finalizes (see processLine)
+            val startFired: Boolean = false,
+        ) : RelayItem()
         class Words(val text: String) : RelayItem()
     }
 
@@ -210,7 +217,7 @@ class TextRelay(
                 for (item in lineQueue) {
                     try {
                         when (item) {
-                            is RelayItem.Line -> processLine(item.text, item.sent, item.sourceKey)
+                            is RelayItem.Line -> processLine(item.text, item.sent, item.sourceKey, item.startFired)
                             is RelayItem.Words -> processStreamWords(item.text)
                         }
                     } catch (e: Throwable) {
@@ -293,8 +300,13 @@ class TextRelay(
      *  audio source the line came from (dialogue bookkeeping: inbound /stop
      *  and /error are forwarded to its control port). Lines are deduplicated
      *  across sources: the same text (ignoring case and punctuation) from
-     *  another source within [DEDUPE_WINDOW_MS] is an echo and is dropped. */
-    fun onText(line: String, streamedChars: Int = 0, sourceKey: String? = null) {
+     *  another source within [DEDUPE_WINDOW_MS] is an echo and is dropped.
+     *  [startFired] tells the relay that the streaming check already fired
+     *  /start for the utterance this line finalizes: the line must then
+     *  never detect the code word again (one speech — one dialogue), even
+     *  if the started dialogue already ended and the start guards were
+     *  reset (e.g. by another source's line for the same speech). */
+    fun onText(line: String, streamedChars: Int = 0, sourceKey: String? = null, startFired: Boolean = false) {
         val text = line.trim()
         if (text.isEmpty()) return
         val dupOf = registerLineOrDuplicateSource(text, sourceKey)
@@ -307,10 +319,10 @@ class TextRelay(
             // Everything was already streamed word-by-word; still send the
             // phrase-end marker (empty body) so the server evaluates the
             // accumulated phrase.
-            lineQueue.trySend(RelayItem.Line("", text.length, sourceKey))
+            lineQueue.trySend(RelayItem.Line("", text.length, sourceKey, startFired))
             return
         }
-        lineQueue.trySend(RelayItem.Line(text, sent, sourceKey))
+        lineQueue.trySend(RelayItem.Line(text, sent, sourceKey, startFired))
     }
 
     /** Normalizes [text] for cross-source comparison: lowercased, letters and
@@ -616,7 +628,7 @@ class TextRelay(
         return StreamCheckResult.NONE
     }
 
-    private suspend fun processLine(line: String, sent: Int, sourceKey: String? = null) {
+    private suspend fun processLine(line: String, sent: Int, sourceKey: String? = null, startFired: Boolean = false) {
         // The first [sent] characters of [line] were already streamed to the
         // server word-by-word (see onStreamDelta); only the remaining tail is
         // sent here. Stop/code-word checks still run on the full line as the
@@ -661,12 +673,20 @@ class TextRelay(
         if (pending == null) {
             // Fallback: the code word only became visible in the finalized line
             // (e.g. it arrived in the flush tail, after the last partial).
+            // Skipped when [startFired]: this very utterance already fired
+            // /start through the streaming check. Its guards
+            // (pendingStart/streamDetected) may have been reset meanwhile —
+            // e.g. another source's line for the same speech consumed the
+            // pending start, or the started dialogue already ended via the
+            // server's /stop — but the finalized line of the same utterance
+            // must still NOT detect the code word again: one speech opens
+            // one dialogue, never two.
             val streamFired = synchronized(startLock) {
                 val f = streamDetected
                 streamDetected = false
                 f
             }
-            if (!streamFired) {
+            if (!streamFired && !startFired) {
                 val match = findCodeWordMatch(line)
                 if (match != null) {
                     // Acquire the single dialogue slot through the same gateway
@@ -686,6 +706,11 @@ class TextRelay(
                     playSignalUnlessSourceControlled(Signal.CODE_WORD, sourceKey, match.word) // requirement 7
                     onStatus("code word '${match.word}' detected, starting dialogue with ${match.server.key()}")
                 }
+            } else if (!streamFired && startFired && findCodeWordMatch(line) != null) {
+                // observability (diag.log): the finalized line carries the code
+                // word, but this utterance already fired /start through the
+                // streaming check — re-detection is suppressed on purpose
+                DiagLog.log("code word re-detection skipped ($sourceKey): /start already fired for this utterance via the streaming check")
             }
         }
         if (pending != null) {
@@ -1180,7 +1205,13 @@ class TextRelay(
         private const val READ_TIMEOUT_MS = 5000
         // Cross-source dedup window for finalized lines (see onText): the same
         // text from another source within this window is an echo, not a command.
-        private const val DEDUPE_WINDOW_MS = 1000L
+        // 3 s: two sources' copies of one speech finalize at different times
+        // (production logs show gaps of 2–3 s between the sources' finalized
+        // lines); a 1 s window let the later copy slip through and open a
+        // second dialogue. Same-source repeats are never deduplicated (the
+        // comparison is only across different sources), so a genuine repeated
+        // command from one source is unaffected.
+        private const val DEDUPE_WINDOW_MS = 3000L
         // Bound for the dedup registry (pruned by window first, then by size).
         private const val DEDUPE_MAX_ENTRIES = 64
     }

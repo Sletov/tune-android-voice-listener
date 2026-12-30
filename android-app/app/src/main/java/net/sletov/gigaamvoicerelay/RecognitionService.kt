@@ -629,6 +629,12 @@ class RecognitionService : Service() {
         // dialogue for this utterance, stop checking and do not relay the
         // finalized phrase — it must not reach the server
         var stopWordHandled = false
+        // per-utterance guard: once the streaming check fired /start for this
+        // utterance, the finalized line must not detect the code word again —
+        // the same speech must not open a second dialogue even if the started
+        // dialogue already ended and the relay's start guards were reset by
+        // another source's line (see TextRelay.processLine)
+        var utteranceStartFired = false
         val utterance = StringBuilder()
         // Incremental streaming detection: fed with each newly recognized
         // fragment only (bounded work per partial), reset per utterance.
@@ -785,13 +791,18 @@ class RecognitionService : Service() {
                     Log.i(TAG, "stop-word phrase not sent to relay: '$text'")
                     emitFinal(sourceKey, text, relay = false)
                 } else {
-                    emitFinal(sourceKey, text, streamedChars = (streamedChars - trimOff).coerceAtLeast(0))
+                    emitFinal(
+                        sourceKey, text,
+                        streamedChars = (streamedChars - trimOff).coerceAtLeast(0),
+                        startFired = utteranceStartFired
+                    )
                 }
             } else {
                 _events.emit(TranscriptEvent(sourceKey, "", true))
             }
             utterMs = 0; speechMs = 0; silenceAccum = 0; lineOpen = false
             stopWordHandled = false
+            utteranceStartFired = false
             streamChecker.reset()
             // reset word-by-word streaming state for the next utterance
             streamPtr = 0; holdStart = -1
@@ -858,11 +869,16 @@ class RecognitionService : Service() {
                 // word appears; end the dialogue as soon as a stop word
                 // follows it immediately (the finalized phrase containing the
                 // stop word is then not relayed — see flushUtterance)
-                if (!stopWordHandled &&
-                    streamChecker.check(partial) ==
-                    TextRelay.StreamCheckResult.STOP_WORD_RECEIVED
-                ) {
-                    stopWordHandled = true
+                if (!stopWordHandled) {
+                    val checkResult = streamChecker.check(partial)
+                    if (checkResult == TextRelay.StreamCheckResult.STOP_WORD_RECEIVED) {
+                        stopWordHandled = true
+                    } else if (checkResult == TextRelay.StreamCheckResult.DIALOGUE_STARTED) {
+                        // this utterance already fired /start through the
+                        // streaming check — remember it so the finalized line
+                        // does not detect the code word a second time
+                        utteranceStartFired = true
+                    }
                 }
                 // word-by-word streaming: relay completed words to the active
                 // dialogue as soon as they are recognized (a code word is held
@@ -887,7 +903,13 @@ class RecognitionService : Service() {
         }
     }
 
-    private suspend fun emitFinal(sourceKey: String, text: String, relay: Boolean = true, streamedChars: Int = 0) {
+    private suspend fun emitFinal(
+        sourceKey: String,
+        text: String,
+        relay: Boolean = true,
+        streamedChars: Int = 0,
+        startFired: Boolean = false,
+    ) {
         synchronized(historyLock) {
             history.append('[').append(sourceKey).append("] ").append(text).append('\n')
             historyLineCount++
@@ -899,7 +921,9 @@ class RecognitionService : Service() {
         // sessions); phrases containing a stop word are never relayed.
         // [streamedChars] = how many leading characters were already streamed
         // word-by-word, so only the remaining tail is sent (no duplication).
-        if (relay) textRelay.onText(text, streamedChars, sourceKey)
+        // [startFired] = the streaming check already fired /start for this
+        // utterance; the relay must not detect the code word again here.
+        if (relay) textRelay.onText(text, streamedChars, sourceKey, startFired)
     }
 
     private fun pcmRmsS16(bytes: ByteArray, len: Int): Float {
