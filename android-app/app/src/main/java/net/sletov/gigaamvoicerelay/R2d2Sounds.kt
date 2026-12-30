@@ -20,12 +20,18 @@ import kotlin.math.sin
  *     word matching is case-insensitive too, so «Железяка» and «железяка»
  *     are the same word);
  *  2. its UTF-8 bytes are hashed with FNV-1a (64-bit) -> a 64-bit seed;
- *  3. a SplitMix64 PRNG seeded with it draws the blip sequence: count
- *     (2-4) and per blip direction (mostly rising, ~70%), start/end
+ *  3. a SplitMix64 PRNG seeded with it draws the blip sequence: exactly
+ *     3 blips, per blip direction (mostly rising, ~70%), start/end
  *     frequency, duration (60-159 ms; the last blip is sometimes a longer
  *     220-339 ms "whine" — R2-D2's signature), vibrato depth (50-199 Hz)
  *     and rate (18-37 Hz);
- *  4. plus the silence gap between blips (15-34 ms).
+ *  4. plus a fixed 150 ms silence gap between blips — blips never
+ *     overlap, in any sound.
+ *
+ * The generic event signals are musical triads, also separated by 150 ms:
+ * action start and dialogue finished are rising MAJOR triads (bright,
+ * "all good"), the error is a descending MINOR triad (dark, "something
+ * went wrong").
  *
  * The whole computation is pure integer/float arithmetic (no locale, no
  * platform randomness), so the same word always produces the same sound —
@@ -41,6 +47,12 @@ import kotlin.math.sin
 object R2d2Sounds {
     private const val TAG = "GigaAMR2d2"
     private const val RATE = 16000
+
+    /**
+     * Silence between blips of every sound (code-word and generic): blips
+     * never overlap, each signal is followed by this fixed delay.
+     */
+    const val GAP_MS = 150
 
     /** One glide segment of an R2-D2 style signal: a pitch sweep with vibrato. */
     data class Blip(
@@ -69,7 +81,8 @@ object R2d2Sounds {
     fun spec(word: String): Spec {
         val seed = fnv1a64(normalize(word))
         val rng = SplitMix64(seed)
-        val count = rng.nextInt(2, 4 + 1)
+        // Always exactly 3 blips per code word (R2-D2-style reply).
+        val count = 3
         val blips = ArrayList<Blip>(count)
         for (i in 0 until count) {
             val rising = rng.nextInt(0, 10) < 7
@@ -90,7 +103,8 @@ object R2d2Sounds {
                 )
             )
         }
-        return Spec(blips, rng.nextInt(15, 35))
+        // Fixed 150 ms gap: blips never overlap, same for every word.
+        return Spec(blips, gapMs = GAP_MS)
     }
 
     /** FNV-1a 64-bit hash of the UTF-8 bytes of [s] (as unsigned 64-bit). */
@@ -122,6 +136,12 @@ object R2d2Sounds {
     }
 
     // ---- generic (word-independent) signal sequences ----
+    //
+    // Event signals are musical triads of steady tones (start == end
+    // frequency, only a hint of vibrato keeps the robotic timbre), each
+    // separated by GAP_MS (150 ms) so the intervals stay clean:
+    //   major = root + major third + fifth  -> bright, "all good";
+    //   minor = root + minor third + fifth  -> dark, "something is wrong".
 
     /**
      * Attention pair: two quick rising warbles ("boop-boop!") — the classic
@@ -132,40 +152,50 @@ object R2d2Sounds {
             Blip(700, 2100, 90, vibratoDepthHz = 120, vibratoRateHz = 30),
             Blip(900, 2500, 120, vibratoDepthHz = 150, vibratoRateHz = 30)
         ),
-        gapMs = 20
-    )
-
-    /** Success: a rising three-step chirp run (dialogue finished). */
-    val DONE: Spec = Spec(
-        listOf(
-            Blip(800, 1500, 75, vibratoDepthHz = 90, vibratoRateHz = 30),
-            Blip(1100, 2000, 75, vibratoDepthHz = 110, vibratoRateHz = 30),
-            Blip(1500, 2800, 130, vibratoDepthHz = 140, vibratoRateHz = 30)
-        ),
-        gapMs = 20
-    )
-
-    /** Error: a descending wail (dialogue terminated due to an error). */
-    val ERROR: Spec = Spec(
-        listOf(
-            Blip(1700, 500, 190, vibratoDepthHz = 200, vibratoRateHz = 30),
-            Blip(950, 240, 280, vibratoDepthHz = 160, vibratoRateHz = 30)
-        ),
-        gapMs = 20
+        gapMs = GAP_MS
     )
 
     /**
-     * Action start (server's POST /do before executing a skill): two
-     * identical short beeps — "task received, getting to work". Distinct
-     * from the start pair (rising warbles), the done run and the error
-     * wail, so it is never confused with dialogue signals.
+     * Dialogue finished (POST /stop): three ascending MAJOR triad tones
+     * (G4–B4–D5, G major) — a bright "all done" resolution. Higher and
+     * slower than the action-start triad so the two never sound alike.
+     */
+    val DONE: Spec = Spec(
+        listOf(
+            Blip(392, 392, 140, vibratoDepthHz = 12, vibratoRateHz = 25),   // G4
+            Blip(494, 494, 140, vibratoDepthHz = 12, vibratoRateHz = 25),   // B4
+            Blip(587, 587, 200, vibratoDepthHz = 12, vibratoRateHz = 25)    // D5
+        ),
+        gapMs = GAP_MS
+    )
+
+    /**
+     * Dialogue terminated due to an error (POST /error): three descending
+     * MINOR triad tones (G4–E♭4–C4, C minor) — a dark "something went
+     * wrong" fall.
+     */
+    val ERROR: Spec = Spec(
+        listOf(
+            Blip(392, 392, 140, vibratoDepthHz = 12, vibratoRateHz = 25),   // G4
+            Blip(311, 311, 140, vibratoDepthHz = 12, vibratoRateHz = 25),   // E♭4
+            Blip(262, 262, 220, vibratoDepthHz = 12, vibratoRateHz = 25)    // C4
+        ),
+        gapMs = GAP_MS
+    )
+
+    /**
+     * Action start (server's POST /do before executing a skill): three
+     * ascending MAJOR triad tones (C5–E5–G5, C major) — "task received,
+     * getting to work". Quick and high-register, distinct from the slower,
+     * lower done triad, the error fall and the code-word warbles.
      */
     val ACTION_START: Spec = Spec(
         listOf(
-            Blip(1200, 1200, 70, vibratoDepthHz = 60, vibratoRateHz = 25),
-            Blip(1200, 1200, 70, vibratoDepthHz = 60, vibratoRateHz = 25)
+            Blip(523, 523, 110, vibratoDepthHz = 12, vibratoRateHz = 25),   // C5
+            Blip(659, 659, 110, vibratoDepthHz = 12, vibratoRateHz = 25),   // E5
+            Blip(784, 784, 110, vibratoDepthHz = 12, vibratoRateHz = 25)    // G5
         ),
-        gapMs = 80
+        gapMs = GAP_MS
     )
 
     /**

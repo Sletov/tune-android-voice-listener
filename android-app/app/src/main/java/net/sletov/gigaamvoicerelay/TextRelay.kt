@@ -58,17 +58,19 @@ import java.util.concurrent.atomic.AtomicBoolean
  * with microphone mode — the same event sounds the same in both modes):
  *  - code word detected: a deterministic sound computed from the detected
  *    code word itself (algorithm in [R2d2Sounds]: word -> hash -> PRNG ->
- *    blip sequence; no per-word sound is hardcoded anywhere). The specs of
+ *    blip sequence — exactly 3 blips, 150 ms apart, so every word always
+ *    sounds the same and the blips never overlap; no per-word sound is
+ *    hardcoded anywhere). The specs of
  *    all configured code words are precomputed when the text relay starts
  *    ([warmupCodeWordSounds]);
- *  - dialogue finished (server's POST /stop or a stop word): a rising
- *    three-step chirp run;
- *  - dialogue terminated due to an error (/start or /text failed): a
- *    descending wail;
+ *  - dialogue finished (server's POST /stop or a stop word): three
+ *    ascending major triad tones;
+ *  - dialogue terminated due to an error (/start or /text failed): three
+ *    descending minor triad tones;
  *  - action start (server's POST /do, sent before executing a mapped
- *    skill): two identical beeps; played on the device that captured the
- *    dialogue's audio — on this phone, or forwarded to the source's
- *    control host (see below).
+ *    skill): three ascending major triad tones; played on the device that
+ *    captured the dialogue's audio — on this phone, or forwarded to the
+ *    source's control host (see below).
  *
  * When the audio source feeding a dialogue has a control endpoint, the
  * dialogue events (/start, /stop, /error, /do) are forwarded to it and the
@@ -99,6 +101,14 @@ class TextRelay(
 ) {
     /** Playback volume for the generated signals (0.05..1.0), changeable live. */
     @Volatile private var volumeLevel: Double = 1.0
+
+    /**
+     * Held by the playback thread for the whole duration of a sound: all
+     * signals queue up on it instead of mixing, so two sounds never
+     * overlap — the next one starts only after the previous has finished
+     * (plus R2d2Sounds' built-in 150 ms pause).
+     */
+    private val toneLock = Any()
 
     fun setVolumeLevel(level: Double) {
         volumeLevel = level.coerceIn(0.05, 1.0)
@@ -962,7 +972,7 @@ class TextRelay(
         /** Dialogue terminated due to an error (/start or /text failed): a descending wail. */
         DIALOGUE_ERROR,
 
-        /** Action start (server's POST /do before executing a skill): two identical beeps. */
+        /** Action start (server's POST /do before executing a skill): three ascending major triad tones. */
         ACTION_START
     }
 
@@ -1031,9 +1041,10 @@ class TextRelay(
      * Plays a short R2-D2 style signal on the media stream via the shared
      * engine [R2d2Sounds] (the same synthesis microphone mode uses, so the
      * sounds are identical in both modes): CODE_WORD uses the deterministic
-     * spec of the detected code word (generic pair when no word is known),
-     * DIALOGUE_DONE / DIALOGUE_ERROR / ACTION_START use the generic
-     * sequences. Runs on a daemon thread; failures are logged but never
+     * 3-blip spec of the detected code word (generic pair when no word is
+     * known), DIALOGUE_DONE / DIALOGUE_ERROR / ACTION_START use the generic
+     * triad sequences. Playback is serialized on [toneLock] — sounds never
+     * overlap. Runs on a daemon thread; failures are logged but never
      * thrown (best-effort).
      */
     private fun playSignal(signal: Signal, codeWord: String? = null) {
@@ -1051,7 +1062,7 @@ class TextRelay(
         }
         Log.i(TAG, "beep: starting ($label)")
         DiagLog.vlog("beep: starting ($label)")
-        R2d2Sounds.play(spec, volumeLevel, label)
+        R2d2Sounds.play(spec, volumeLevel, label, toneLock)
     }
 
     companion object {
