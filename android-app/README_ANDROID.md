@@ -1,4 +1,4 @@
-# GigaAM Voice Relay (Android 7+ offline port)
+# tune-android-voice-listener (Android 7+ offline port)
 
 Offline Android port of the GigaAM streaming recognition logic: connects to one or more TCP audio sources (raw PCM **s16le, mono, 16 kHz**, no headers — same format as this repo) and transcribes on-device using a GigaAM streaming ONNX model (no mic recording).
 

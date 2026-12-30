@@ -1,4 +1,8 @@
-# GigaAM Voice Relay
+# tune-android-voice-listener
+
+TUNE - Talk, Understand, Navigate, Execute
+
+tune-android-voice-listener - TUNE Understand и Navigate на Android 7+ с помощью GigaAM
 
 Android-приложение (пакет `net.sletov.gigaamvoicerelay`, Android 7+ / minSdk 24) для
 оффлайн-распознавания речи моделью [GigaAM](https://github.com/salute-developers/GigaAM)

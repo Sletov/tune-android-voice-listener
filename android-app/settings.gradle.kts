@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "GigaAMVoiceRelay"
+rootProject.name = "tune-android-voice-listener"
 include(":app")
