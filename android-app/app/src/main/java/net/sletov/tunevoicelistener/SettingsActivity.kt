@@ -1,4 +1,4 @@
-package net.sletov.gigaamvoicerelay
+package net.sletov.tunevoicelistener
 
 import android.Manifest
 import android.content.ComponentName

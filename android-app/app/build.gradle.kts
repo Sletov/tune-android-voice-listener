@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "net.sletov.gigaamvoicerelay"
+    namespace = "net.sletov.tunevoicelistener"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "net.sletov.gigaamvoicerelay"
+        applicationId = "net.sletov.tunevoicelistener"
         minSdk = 24
         targetSdk = 31
         versionCode = 1

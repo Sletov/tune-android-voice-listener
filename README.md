@@ -4,7 +4,7 @@ TUNE - Talk, Understand, Navigate, Execute
 
 tune-android-voice-listener - TUNE Understand и Navigate на Android 7+ с помощью GigaAM
 
-Android-приложение (пакет `net.sletov.gigaamvoicerelay`, Android 7+ / minSdk 24) для
+Android-приложение (пакет `net.sletov.tunevoicelistener`, Android 7+ / minSdk 24) для
 оффлайн-распознавания речи моделью [GigaAM](https://github.com/salute-developers/GigaAM)
 и ретрансляции результата по локальной сети: телефон-«обработчик» распознаёт речь прямо
 на устройстве (ONNX Runtime, CPU, без интернета), а телефон-«микрофон» служит
@@ -149,7 +149,7 @@ python consolidate_stream_states.py
 2. **Import folder**: **Settings → Import folder** и выбрать папку с файлами
    модели через системный диалог;
 3. **adb push**: скопировать содержимое папки модели в
-   `/sdcard/Android/data/net.sletov.gigaamvoicerelay/files/model/` и оставить путь
+   `/sdcard/Android/data/net.sletov.tunevoicelistener/files/model/` и оставить путь
    по умолчанию (**Default path**);
 4. указать любой доступный приложению абсолютный путь в поле **Model directory**.
 

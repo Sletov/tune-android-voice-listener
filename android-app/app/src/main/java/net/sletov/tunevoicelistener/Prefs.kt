@@ -1,4 +1,4 @@
-package net.sletov.gigaamvoicerelay
+package net.sletov.tunevoicelistener
 
 import android.content.Context
 import org.json.JSONArray
@@ -6,7 +6,7 @@ import org.json.JSONObject
 import java.io.File
 
 object Prefs {
-    private const val FILE = "gigaam_prefs"
+    private const val FILE = "tune_prefs"
     private const val KEY_SOURCES = "sources_json"
     private const val KEY_MODEL_PATH = "model_path"
     private const val KEY_SILENCE_PAUSE_MS = "silence_pause_ms"

@@ -1,4 +1,4 @@
-package net.sletov.gigaamvoicerelay
+package net.sletov.tunevoicelistener
 
 import android.app.Application
 import android.content.Context
@@ -17,7 +17,7 @@ import java.util.Locale
  * they can be pulled with `adb exec-out run-as <pkg> cat ...`.
  */
 object DiagLog {
-    private const val TAG = "GigaAMVoiceRelay"
+    private const val TAG = "TuneVoiceListener"
     private var file: File? = null
     private var debuggable = false
     private val lock = Any()

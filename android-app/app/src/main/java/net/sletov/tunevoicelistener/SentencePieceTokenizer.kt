@@ -1,4 +1,4 @@
-package net.sletov.gigaamvoicerelay
+package net.sletov.tunevoicelistener
 
 import java.io.File
 import java.nio.ByteBuffer

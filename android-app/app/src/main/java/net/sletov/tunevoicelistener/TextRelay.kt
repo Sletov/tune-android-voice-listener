@@ -1,4 +1,4 @@
-package net.sletov.gigaamvoicerelay
+package net.sletov.tunevoicelistener
 
 import android.os.SystemClock
 import android.util.Log

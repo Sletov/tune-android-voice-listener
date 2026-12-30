@@ -1,4 +1,4 @@
-package net.sletov.gigaamvoicerelay
+package net.sletov.tunevoicelistener
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OnnxValue

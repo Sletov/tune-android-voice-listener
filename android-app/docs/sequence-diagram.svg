@@ -4,7 +4,7 @@
 <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#78909c"/></marker>
 </defs>
 <rect width="1480" height="2711" fill="#ffffff"/>
-<text x="740.0" y="34" text-anchor="middle" font-size="20" font-weight="bold" fill="#263238">GigaAM Voice Relay — диаграмма последовательности: микрофон → обработчик → сервер текста</text>
+<text x="740.0" y="34" text-anchor="middle" font-size="20" font-weight="bold" fill="#263238">tune-android-voice-listener — диаграмма последовательности: микрофон → обработчик → сервер текста</text>
 <text x="740.0" y="56" text-anchor="middle" font-size="12" fill="#607d8b">Processor mode: распознавание GigaAM ONNX на телефоне; TextRelay общается с серверами по HTTP (повтор: 3 попытки, задержка 50 мс)</text>
 <rect x="40" y="181" width="1400" height="310" rx="6" fill="#e8eef5"/>
 <rect x="40" y="181" width="4" height="310" rx="2" fill="#5c7c99"/>

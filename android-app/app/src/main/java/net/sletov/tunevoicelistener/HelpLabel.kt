@@ -1,4 +1,4 @@
-package net.sletov.gigaamvoicerelay
+package net.sletov.tunevoicelistener
 
 import android.content.Context
 import android.graphics.Typeface
@@ -18,7 +18,7 @@ import androidx.appcompat.app.AlertDialog
  *
  * XML usage:
  * {{{
- *     <net.sletov.gigaamvoicerelay.HelpLabel
+ *     <net.sletov.tunevoicelistener.HelpLabel
  *         android:layout_width="match_parent"
  *         android:layout_height="wrap_content"
  *         app:labelText="Stop callback port"

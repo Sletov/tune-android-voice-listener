@@ -1,4 +1,4 @@
-package net.sletov.gigaamvoicerelay
+package net.sletov.tunevoicelistener
 
 /**
  * A TCP audio source (raw PCM s16le mono 16 kHz pushed by a remote host).

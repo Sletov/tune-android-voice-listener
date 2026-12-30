@@ -19,7 +19,7 @@
             android:textSize="20sp"
             android:paddingBottom="8dp" />
 
-        <net.sletov.gigaamvoicerelay.HelpLabel
+        <net.sletov.tunevoicelistener.HelpLabel
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             app:labelBold="true"
@@ -51,7 +51,7 @@
                 android:text="Processor mode — audio processing"
                 android:textStyle="bold" />
 
-            <net.sletov.gigaamvoicerelay.HelpLabel
+            <net.sletov.tunevoicelistener.HelpLabel
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
@@ -101,7 +101,7 @@
                 android:layout_marginBottom="8dp"
                 android:background="#888888" />
 
-            <net.sletov.gigaamvoicerelay.HelpLabel
+            <net.sletov.tunevoicelistener.HelpLabel
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 app:labelBold="true"
@@ -116,7 +116,7 @@
                 android:inputType="number"
                 android:singleLine="true" />
 
-            <net.sletov.gigaamvoicerelay.HelpLabel
+            <net.sletov.tunevoicelistener.HelpLabel
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
@@ -131,7 +131,7 @@
                 android:inputType="number"
                 android:singleLine="true" />
 
-            <net.sletov.gigaamvoicerelay.HelpLabel
+            <net.sletov.tunevoicelistener.HelpLabel
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
@@ -146,7 +146,7 @@
                 android:inputType="numberDecimal"
                 android:singleLine="true" />
 
-            <net.sletov.gigaamvoicerelay.HelpLabel
+            <net.sletov.tunevoicelistener.HelpLabel
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
@@ -199,7 +199,7 @@
                 android:layout_marginBottom="8dp"
                 android:background="#888888" />
 
-            <net.sletov.gigaamvoicerelay.HelpLabel
+            <net.sletov.tunevoicelistener.HelpLabel
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 app:labelBold="true"
@@ -218,7 +218,7 @@
                 android:paddingTop="4dp"
                 android:text="Configured sources — tap an entry to edit it, the power icon deactivates / activates it, the trash icon removes it:" />
 
-            <net.sletov.gigaamvoicerelay.WrapContentListView
+            <net.sletov.tunevoicelistener.WrapContentListView
                 android:id="@+id/settingsSourcesList"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -231,7 +231,7 @@
                 android:layout_marginBottom="8dp"
                 android:background="#888888" />
 
-            <net.sletov.gigaamvoicerelay.HelpLabel
+            <net.sletov.tunevoicelistener.HelpLabel
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 app:labelBold="true"
@@ -250,7 +250,7 @@
                 android:paddingTop="4dp"
                 android:text="Configured servers — tap an entry to edit it, the trash icon removes it:" />
 
-            <net.sletov.gigaamvoicerelay.WrapContentListView
+            <net.sletov.tunevoicelistener.WrapContentListView
                 android:id="@+id/settingsServersList"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -265,14 +265,14 @@
             android:orientation="vertical"
             android:visibility="gone">
 
-            <net.sletov.gigaamvoicerelay.HelpLabel
+            <net.sletov.tunevoicelistener.HelpLabel
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 app:labelBold="true"
                 app:labelText="Microphone mode — audio streaming"
                 app:helpText="The model is NOT used. The phone microphone is captured (16 kHz mono s16le) and streamed to every receiver that connects to the audio stream port below — a receiver connects itself (e.g. another phone running the app in processor mode with this host:port as its source). POST /start (with an optional ?word=&lt;code word&gt;), POST /stop, POST /error and POST /do on the HTTP API port play the code-word / dialogue-start, dialogue-finished, error and action-start R2-D2 sounds." />
 
-            <net.sletov.gigaamvoicerelay.HelpLabel
+            <net.sletov.tunevoicelistener.HelpLabel
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
@@ -287,7 +287,7 @@
                 android:inputType="number"
                 android:singleLine="true" />
 
-            <net.sletov.gigaamvoicerelay.HelpLabel
+            <net.sletov.tunevoicelistener.HelpLabel
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
