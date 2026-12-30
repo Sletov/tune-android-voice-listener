@@ -5,61 +5,51 @@ import ai.onnxruntime.OnnxValue
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
-import android.content.Context
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.File
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
-import kotlin.math.max
 
 /**
- * Offline streaming recognizer using GigaAM's streaming ONNX export:
- *   frontend.onnx -> step.onnx -> RNNT decoder/joint (e2e head)
+ * Per-source streaming recognizer built on top of a shared [GigaamOnnxModel].
  *
- * Mirrors GigaAM's gigaam/onnx_utils.py (_Encoder.forward_many, _Predictor, _Joint)
- * and gigaam/decoding.py (RNNTGreedyDecoding) for batch=1 CPU decoding.
+ * The ONNX sessions (frontend / step / RNNT decoder / joint), the mel frontend
+ * and the tokenizer live in the shared [GigaamOnnxModel] and are loaded once for
+ * all audio sources; this class holds only the streaming state of a single
+ * source (pending samples, mel buffer, encoder/frontend caches, RNNT prediction
+ * state, published text) plus per-source perf counters. ORT sessions are
+ * thread-safe for concurrent `run()`, so several sources can run the shared
+ * sessions in parallel while each keeps its own state isolated here.
  *
- * ONNX inputs/outputs are bound in the exact order declared by the exported graphs,
- * matching GigaAM's Python runtime (_build_inputs / _run).
- *
- * Model directory contents come from export_mobile_onnx.py:
- *   mel_config.json, mel_filterbank.json, <prefix>.streaming.json,
- *   *_stream_frontend.onnx, *_stream_step.onnx, *_e2e_decoder.onnx,
- *   *_e2e_joint.onnx, *_e2e_tokenizer.model
+ * Mirrors GigaAM's gigaam/onnx_utils.py (_Encoder.forward_many, _Predictor,
+ * _Joint) and gigaam/decoding.py (RNNTGreedyDecoding) for batch=1 CPU decoding.
  */
 class GigaamOnnxRecognizer(
-    @Suppress("UNUSED_PARAMETER") context: Context,
-    modelDir: File,
+    private val model: GigaamOnnxModel,
 ) : AutoCloseable {
-    private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
-    // Big streaming graphs (frontend/step): parallel intra-op threads help.
-    // Measured on Exynos 8890 (big.LITTLE 4x Mongoose + 4x A53): 4 threads
-    // beat 8 (run 642ms vs 1500ms/step) — A53 workers gate the parallel
-    // region, and with 4 the scheduler keeps them on the big cluster.
-    private val opts: OrtSession.SessionOptions = OrtSession.SessionOptions().apply {
-        setIntraOpNumThreads(4)
-        setInterOpNumThreads(1)
-    }
-
-    // RNNT predictor/joint graphs are tiny matmuls ([1,D,1] x [1,H,1] etc.):
-    // thread-pool sync per run outweighs the compute, so run them single
-    // threaded.
-    private val smallOpts: OrtSession.SessionOptions = OrtSession.SessionOptions().apply {
-        setIntraOpNumThreads(1)
-        setInterOpNumThreads(1)
-    }
-
-    // Cached I/O name order (session.run input map must follow declared order;
-    // re-listing names on every run added avoidable allocation/GC pressure).
-    private lateinit var frontendInNames: List<String>
-    private lateinit var frontendOutNames: List<String>
-    private lateinit var stepInNames: List<String>
-    private lateinit var stepOutNames: List<String>
-    private lateinit var decoderInNames: List<String>
-    private lateinit var decoderOutNames: List<String>
-    private lateinit var jointInNames: List<String>
-    private lateinit var jointOutNames: List<String>
+    // Shared model resources are read-only after load; expose them through val
+    // getters so the per-source processing code below stays unchanged.
+    private val env: OrtEnvironment get() = model.env
+    private val mel: MelFrontend get() = model.mel
+    private val frontendSession: OrtSession get() = model.frontendSession
+    private val stepSession: OrtSession get() = model.stepSession
+    private val decoderSession: OrtSession get() = model.decoderSession
+    private val jointSession: OrtSession get() = model.jointSession
+    private val tokenizer: SentencePieceTokenizer get() = model.tokenizer
+    private val subsamplingFactor: Int get() = model.subsamplingFactor
+    private val chunkSize: Int get() = model.chunkSize
+    private val dynamicContext: Boolean get() = model.dynamicContext
+    private val frontendStatesSpec: List<StateSpec> get() = model.frontendStatesSpec
+    private val encoderStatesSpec: List<StateSpec> get() = model.encoderStatesSpec
+    private val blankId: Int get() = model.blankId
+    private val predHidden: Int get() = model.predHidden
+    private val predLayers: Int get() = model.predLayers
+    private val frontendInNames: List<String> get() = model.frontendInNames
+    private val frontendOutNames: List<String> get() = model.frontendOutNames
+    private val stepInNames: List<String> get() = model.stepInNames
+    private val stepOutNames: List<String> get() = model.stepOutNames
+    private val decoderInNames: List<String> get() = model.decoderInNames
+    private val decoderOutNames: List<String> get() = model.decoderOutNames
+    private val jointInNames: List<String> get() = model.jointInNames
+    private val jointOutNames: List<String> get() = model.jointOutNames
 
     // Per-phase perf counters (nanoseconds), drained by takePerf() into the
     // read loop's periodic diagnostics line.
@@ -69,25 +59,6 @@ class GigaamOnnxRecognizer(
     private var stepRunNs = 0L // pure ORT run inside the step phase (excl. tensor copies)
     private var decodeNs = 0L
     private var stepCount = 0L
-
-    private val mel: MelFrontend
-    private val frontendSession: OrtSession
-    private val stepSession: OrtSession
-    private val decoderSession: OrtSession
-    private val jointSession: OrtSession
-    private val tokenizer: SentencePieceTokenizer
-
-    private val subsamplingFactor: Int
-    private val frameShiftMs: Int
-    private val chunkSize: Int // encoder frames per streaming step (future context)
-    private val encoderDim: Int
-    private val dynamicContext: Boolean
-    private val frontendStatesSpec: List<StateSpec>
-    private val encoderStatesSpec: List<StateSpec>
-    private val blankId: Int
-    private val predHidden: Int
-    private val predLayers: Int
-    private val maxSymbolsPerFrame = 10
 
     // per-source streaming state
     private var pendingSamples: FloatArray = FloatArray(0)
@@ -105,73 +76,15 @@ class GigaamOnnxRecognizer(
     private val emittedTokens = ArrayList<Int>()
     private var publishedText = ""
 
-    data class StateSpec(val shape: LongArray, val dtype: String)
+    private val maxSymbolsPerFrame = 10
 
     init {
-        val melCfg = JSONObject(File(modelDir, "mel_config.json").readText())
-        val fb = loadFilterbank(File(modelDir, "mel_filterbank.json"), melCfg.getInt("n_mels"))
-        mel = MelFrontend(melCfg, fb)
-
-        val prefix = melCfg.getString("model_prefix")
-        val manifestFile = listOf(File(modelDir, "$prefix.streaming.json"), File(modelDir, "streaming.json"))
-            .firstOrNull { it.exists() }
-            ?: error("Streaming manifest not found in $modelDir")
-        val manifest = JSONObject(manifestFile.readText())
-        subsamplingFactor = manifest.getInt("subsampling_factor")
-        frameShiftMs = manifest.getInt("frame_shift_ms")
-        encoderDim = manifest.getInt("encoder_dim")
-        chunkSize = manifest.getInt("future_context_ms") / frameShiftMs
-
-        frontendStatesSpec = parseStateSpec(manifest.getJSONObject("frontend").getJSONArray("states"))
-        encoderStatesSpec = parseStateSpec(manifest.getJSONArray("states"))
-
-        frontendSession = env.createSession(
-            File(modelDir, manifest.getJSONObject("frontend").getString("file")).absolutePath, opts
-        )
-        stepSession = env.createSession(
-            File(modelDir, manifest.getJSONObject("step").getString("file")).absolutePath, opts
-        )
-        dynamicContext = stepSession.inputNames.contains("context_frames")
-
-        val onnxFiles = modelDir.listFiles { f -> f.extension == "onnx" }?.map { it.name } ?: emptyList()
-        val decoderName = onnxFiles.firstOrNull { it == "${prefix}_e2e_decoder.onnx" }
-            ?: onnxFiles.firstOrNull { it.contains("_e2e_decoder") }
-            ?: onnxFiles.firstOrNull { it.contains("decoder") && !it.contains("stream") }
-            ?: error("RNNT decoder ONNX not found in $modelDir")
-        val jointName = onnxFiles.firstOrNull { it == "${prefix}_e2e_joint.onnx" }
-            ?: onnxFiles.firstOrNull { it.contains("_e2e_joint") }
-            ?: onnxFiles.firstOrNull { it.contains("joint") && !it.contains("stream") }
-            ?: error("RNNT joint ONNX not found in $modelDir")
-        decoderSession = env.createSession(File(modelDir, decoderName).absolutePath, smallOpts)
-        jointSession = env.createSession(File(modelDir, jointName).absolutePath, smallOpts)
-
-        val tokFiles = modelDir.listFiles { f -> f.name.endsWith("tokenizer.model") }?.toList() ?: emptyList()
-        val tokFile = tokFiles.firstOrNull { it.name == "${prefix}_e2e_tokenizer.model" }
-            ?: tokFiles.firstOrNull { it.name.contains("_e2e_") }
-            ?: tokFiles.firstOrNull()
-            ?: error("Tokenizer model (*.model) not found in $modelDir")
-        tokenizer = SentencePieceTokenizer(tokFile)
-
-        blankId = tokenizer.size() // GigaAM: blank_id = len(tokenizer)
-        val dims = inferRnntDims(decoderSession)
-        predLayers = dims.first
-        predHidden = dims.second
-
         frontStates = frontendStatesSpec.map { zeroLike(it) }
         encStates = encoderStatesSpec.map { zeroLike(it) }
         featureBuffer = Array(mel.nMels) { FloatArray(0) }
         prevToken = blankId
         h = Array(predLayers) { FloatArray(predHidden) }
         c = Array(predLayers) { FloatArray(predHidden) }
-
-        frontendInNames = frontendSession.inputNames.toList()
-        frontendOutNames = frontendSession.outputNames.toList()
-        stepInNames = stepSession.inputNames.toList()
-        stepOutNames = stepSession.outputNames.toList()
-        decoderInNames = decoderSession.inputNames.toList()
-        decoderOutNames = decoderSession.outputNames.toList()
-        jointInNames = jointSession.inputNames.toList()
-        jointOutNames = jointSession.outputNames.toList()
     }
 
     /**
@@ -504,12 +417,9 @@ class GigaamOnnxRecognizer(
     }
 
     override fun close() {
-        frontendSession.close()
-        stepSession.close()
-        decoderSession.close()
-        jointSession.close()
-        opts.close()
-        smallOpts.close()
+        // The ORT sessions belong to the shared GigaamOnnxModel and outlive this
+        // stream; there is nothing per-source to release beyond GC-eligible buffers.
+        emittedTokens.clear()
     }
 
     private fun runOrdered(session: OrtSession, names: List<String>, values: List<OnnxTensor>): OrtSession.Result {
@@ -548,39 +458,9 @@ class GigaamOnnxRecognizer(
             return data
         }
 
-        private fun parseStateSpec(arr: JSONArray): List<StateSpec> {
-            val out = ArrayList<StateSpec>()
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                val shapeArr = o.getJSONArray("shape")
-                val shape = LongArray(shapeArr.length()) { k -> shapeArr.getLong(k) }
-                out.add(StateSpec(shape, o.optString("dtype", "float32")))
-            }
-            return out
-        }
-
         private fun zeroLike(spec: StateSpec): OrtTensorLike {
             val size = spec.shape.fold(1L) { a, b -> a * maxOf(1L, b) }.toInt()
             return OrtTensorLike(spec.shape.copyOf(), FloatArray(size))
-        }
-
-        private fun loadFilterbank(file: File, nMels: Int): Array<FloatArray> {
-            val arr = JSONArray(file.readText().trim()) // [nFreqs, nMels]
-            val nFreqs = arr.length()
-            val out = Array(nMels) { FloatArray(nFreqs) }
-            for (f in 0 until nFreqs) {
-                val row = arr.getJSONArray(f)
-                for (m in 0 until nMels) out[m][f] = row.getDouble(m).toFloat()
-            }
-            return out
-        }
-
-        private fun inferRnntDims(session: OrtSession): Pair<Int, Int> {
-            val hi = session.inputInfo["hi"]?.info as? TensorInfo
-            val dec = session.outputInfo["dec"]?.info as? TensorInfo
-            val layers = hi?.shape?.getOrNull(0)?.toInt()?.takeIf { it > 0 } ?: 1
-            val hidden = (dec?.shape?.getOrNull(2) ?: hi?.shape?.getOrNull(2))?.toInt()?.takeIf { it > 0 } ?: 640
-            return layers to hidden
         }
 
         private fun tensorFrom2D(env: OrtEnvironment, data: Array<FloatArray>, layers: Int, hidden: Int): OnnxTensor {

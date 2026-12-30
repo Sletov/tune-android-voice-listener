@@ -60,10 +60,13 @@ class RecognitionService : Service() {
     val events: SharedFlow<TranscriptEvent> = _events
 
     @Volatile private var running = false
-    // One recognizer (and thus one stream state) per source. Sessions are loaded per source
-    // to keep per-source streaming state isolated. For fewer duplicates, refactor to shared
-    // sessions + per-source state.
+    // One recognizer (and thus one stream state) per source. The ORT sessions
+    // live in a single shared GigaamOnnxModel (loaded lazily, once) so the ~250 MB
+    // fp32 weights are not duplicated per source; each recognizer keeps only its
+    // own streaming state. ORT sessions are thread-safe for concurrent run().
     private val recognizers = ConcurrentHashMap<String, GigaamOnnxRecognizer>()
+    private val modelLock = Any()
+    @Volatile private var sharedModel: GigaamOnnxModel? = null
 
     private val jobs = ConcurrentHashMap<String, Job>()
     private val sources = LinkedHashSet<AudioSource>()
@@ -276,11 +279,17 @@ class RecognitionService : Service() {
         jobs.clear()
         val toClose = recognizers.values.toList()
         recognizers.clear()
+        // Detach the shared model from the field first so a concurrent restart
+        // loads a fresh one; close the captured instance only after every stream
+        // has been flushed (flush() still runs ONNX through the shared sessions).
+        val model = sharedModel
+        sharedModel = null
         scope.launch {
             for (rec in toClose) {
                 try { rec.flush() } catch (_: Throwable) {}
                 try { rec.close() } catch (_: Throwable) {}
             }
+            try { model?.close() } catch (_: Throwable) {}
         }
         // no more text will be recognized: close any open dialogue session
         // and stop listening for /stop callbacks
@@ -435,10 +444,10 @@ class RecognitionService : Service() {
         val key = source.key()
         if (jobs.containsKey(key)) return
         jobs[key] = scope.launch {
-            // per-source recognizer = per-source streaming state
+            // per-source recognizer = per-source streaming state on the shared model
             val tRec = System.nanoTime()
             val rec = try {
-                recognizers.getOrPut(key) { GigaamOnnxRecognizer(this@RecognitionService, resolveModelDir()) }
+                recognizers.getOrPut(key) { GigaamOnnxRecognizer(sharedModel(resolveModelDir())) }
             } catch (e: Throwable) {
                 DiagLog.log("model load failed ($key): ${Log.getStackTraceString(e)}")
                 Log.e(TAG, "model load failed ($key)", e)
@@ -488,7 +497,7 @@ class RecognitionService : Service() {
             // per-source recognizer = per-source streaming state (same as TCP)
             val tRec = System.nanoTime()
             val rec = try {
-                recognizers.getOrPut(key) { GigaamOnnxRecognizer(this@RecognitionService, resolveModelDir()) }
+                recognizers.getOrPut(key) { GigaamOnnxRecognizer(sharedModel(resolveModelDir())) }
             } catch (e: Throwable) {
                 DiagLog.log("model load failed ($key): ${Log.getStackTraceString(e)}")
                 Log.e(TAG, "model load failed ($key)", e)
@@ -904,6 +913,24 @@ class RecognitionService : Service() {
         val configured = modelDirPath
         val dir = if (!configured.isNullOrBlank()) File(configured) else File(getExternalFilesDir(null), "model")
         return dir
+    }
+
+    /**
+     * Returns the single shared [GigaamOnnxModel] for [modelDir], loading it on
+     * first use (double-checked locking). All audio sources run recognition
+     * through this one model so the ONNX weights are loaded once; per-source
+     * streaming state lives in the individual [GigaamOnnxRecognizer]s. Must be
+     * called off the main thread (session creation reads ~250 MB from disk).
+     */
+    private fun sharedModel(modelDir: File): GigaamOnnxModel {
+        sharedModel?.let { return it }
+        synchronized(modelLock) {
+            sharedModel?.let { return it }
+            val m = GigaamOnnxModel(this, modelDir)
+            sharedModel = m
+            DiagLog.log("shared GigaamOnnxModel loaded from ${modelDir.absolutePath}")
+            return m
+        }
     }
 
     private fun modelDir(): File = resolveModelDir()
