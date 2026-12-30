@@ -147,9 +147,11 @@ class TextRelay(
         class Words(val text: String) : RelayItem()
     }
 
-    // /start fired immediately when a code word was recognized in the streaming
-    // text (see checkStream). The finalized line that contained the code word
-    // is relayed once this start completes. Guarded by startLock.
+    // /start fired immediately when a code word was recognized — either in
+    // the streaming text (see checkStream) or in the finalized line (the
+    // fallback in processLine) — always through the tryFireStart gateway, so
+    // only one /start is ever in flight. The finalized line that contained
+    // the code word is relayed once this start completes. Guarded by startLock.
     private class PendingStart(val server: TextServer, val sourceKey: String?, val result: Deferred<String?>)
     private val startLock = Any()
     @Volatile private var pendingStart: PendingStart? = null
@@ -499,38 +501,17 @@ class TextRelay(
                 // Dialogue in progress: only the stop-word pattern matters.
                 stop = findStopWordMatch(active.server, text)
                 match = null
-            } else if (pendingStart == null) {
+            } else {
                 stop = null
                 val m = findCodeWordMatch(text)
-                match = m
-                if (m != null) {
-                    // fire /start right away, on its own coroutine so the audio
-                    // read loop is never blocked by the request
-                    pendingStart = PendingStart(
-                        m.server,
-                        sourceKey,
-                        scope.async {
-                            val dialogueId = startDialogue(m.server, sourceKey)
-                            if (dialogueId != null) {
-                                val dialogue = ActiveDialogue(m.server, dialogueId, sourceKey)
-                                synchronized(dialogueLock) {
-                                    activeDialogue = dialogue
-                                    armDialogueTimeoutLocked(dialogue)
-                                }
-                                Log.i(TAG, "dialogue ${dialogueId.take(8)}… started with ${m.server.key()}")
-                                onStatus("dialogue ${dialogueId.take(8)}… started with ${m.server.key()}")
-                            }
-                            dialogueId
-                        }
-                    )
-                    streamDetected = true
-                }
-            } else {
-                // /start already in flight for this utterance; a stop word in
-                // the same utterance is handled when the line is finalized
+                // Fire /start through the single gateway: it acquires the one
+                // dialogue slot atomically, so a code word recognized while
+                // another source's dialogue is active or its /start is in
+                // flight never fires a second /start (only the first code word
+                // wins; match stays null when the slot is taken). A stop word
+                // in the same utterance is handled when the line is finalized
                 // (see processLine's pending branch).
-                stop = null
-                match = null
+                match = if (m != null && tryFireStartLocked(m.server, sourceKey) != null) m else null
             }
         }
         if (active != null) {
@@ -606,7 +587,37 @@ class TextRelay(
         // Read (do not clear yet) the pending streaming /start: it is cleared
         // only after the result arrives, so checkCodeWord() cannot fire a
         // duplicate /start while we are waiting.
-        val pending = synchronized(startLock) { pendingStart }
+        var pending = synchronized(startLock) { pendingStart }
+        if (pending == null) {
+            // Fallback: the code word only became visible in the finalized line
+            // (e.g. it arrived in the flush tail, after the last partial).
+            val streamFired = synchronized(startLock) {
+                val f = streamDetected
+                streamDetected = false
+                f
+            }
+            if (!streamFired) {
+                val match = findCodeWordMatch(line)
+                if (match != null) {
+                    // Acquire the single dialogue slot through the same gateway
+                    // as the streaming detection: if another source's code word
+                    // already started (or is starting) a dialogue, this one must
+                    // NOT fire a second /start — only the first code word wins.
+                    pending = tryFireStart(match.server, sourceKey)
+                    if (pending == null) {
+                        Log.i(TAG, "code word '${match.word}' detected but a dialogue is already active/starting — ignored (only one dialogue at a time)")
+                        return
+                    }
+                    Log.i(TAG, "code word '${match.word}' detected -> ${match.server.key()}")
+                    // tell the source's control endpoint that a dialogue is
+                    // starting (it plays the start sound there); the processor
+                    // phone stays silent when the source has a control host
+                    // (see playSignalUnlessSourceControlled)
+                    playSignalUnlessSourceControlled(Signal.CODE_WORD, sourceKey, match.word) // requirement 7
+                    onStatus("code word '${match.word}' detected, starting dialogue with ${match.server.key()}")
+                }
+            }
+        }
         if (pending != null) {
             // Stop word right after the code word that started this very
             // dialogue (/start was still in flight when the line was
@@ -653,36 +664,6 @@ class TextRelay(
             // on failure startDialogue() already played the error signal
             return
         }
-        // Fallback: the code word only became visible in the finalized line
-        // (e.g. it arrived in the flush tail, after the last partial).
-        val streamFired = synchronized(startLock) {
-            val f = streamDetected
-            streamDetected = false
-            f
-        }
-        if (streamFired) {
-            // This utterance's code word was already handled by streaming
-            // detection (its /start succeeded or failed with an error signal);
-            // do not detect/retry it again for the same line.
-            return
-        }
-        val match = findCodeWordMatch(line) ?: return
-        Log.i(TAG, "code word '${match.word}' detected -> ${match.server.key()}")
-        // tell the source's control endpoint that a dialogue is starting (it
-        // plays the start sound there); the processor phone stays silent when
-        // the source has a control host (see playSignalUnlessSourceControlled)
-        playSignalUnlessSourceControlled(Signal.CODE_WORD, sourceKey, match.word) // requirement 7
-        onStatus("code word '${match.word}' detected, starting dialogue with ${match.server.key()}")
-        val dialogueId = startDialogue(match.server, sourceKey) ?: return
-        val dialogue = ActiveDialogue(match.server, dialogueId, sourceKey)
-        synchronized(dialogueLock) {
-            activeDialogue = dialogue
-            armDialogueTimeoutLocked(dialogue)
-        }
-        Log.i(TAG, "dialogue ${dialogueId.take(8)}… started with ${match.server.key()}")
-        onStatus("dialogue ${dialogueId.take(8)}… started with ${match.server.key()}")
-        // requirement 2: send the line that contained the code word
-        if (tail.isNotEmpty()) sendText(match.server, dialogueId, tail, final = true, sourceKey = sourceKey)
     }
 
     private data class CodeWordMatch(val server: TextServer, val word: String)
@@ -727,6 +708,62 @@ class TextRelay(
             }
         }
         return null
+    }
+
+    /**
+     * The single gateway for starting dialogues. Atomically acquires the one
+     * dialogue slot (under [startLock]) and, if it is free, fires POST /start
+     * for [server] on its own coroutine — the caller is never blocked by the
+     * request. Both start paths go through it: the streaming detection in
+     * [checkText] and the finalized-line fallback in [processLine]. When two
+     * sources speak the code word at the same time, only the first /start to
+     * acquire the slot is fired; the loser gets null and must not start a
+     * second dialogue.
+     *
+     * Returns the registered [PendingStart], or null if a dialogue is already
+     * active or a /start is already in flight.
+     */
+    private fun tryFireStart(server: TextServer, sourceKey: String?): PendingStart? =
+        synchronized(startLock) { tryFireStartLocked(server, sourceKey) }
+
+    /** Caller must hold startLock. */
+    private fun tryFireStartLocked(server: TextServer, sourceKey: String?): PendingStart? {
+        if (activeDialogue != null || pendingStart != null) return null
+        val pending = PendingStart(server, sourceKey, scope.async {
+            val dialogueId = startDialogue(server, sourceKey)
+            if (dialogueId != null) {
+                // A cancelled start (recognition stopped) must not resurrect a
+                // dialogue; the check runs outside the critical section.
+                val cancelled = coroutineContext[Job]?.isActive == false
+                var registered = false
+                synchronized(dialogueLock) {
+                    // Guarded registration: the slot may have been taken while
+                    // this /start was in flight (e.g. recognition was stopped
+                    // and a new code word fired), so the new dialogue must not
+                    // silently overwrite an active one — it is released on the
+                    // server instead of being orphaned.
+                    if (activeDialogue == null && !cancelled) {
+                        val dialogue = ActiveDialogue(server, dialogueId, sourceKey)
+                        activeDialogue = dialogue
+                        armDialogueTimeoutLocked(dialogue)
+                        registered = true
+                    }
+                }
+                if (registered) {
+                    Log.i(TAG, "dialogue ${dialogueId.take(8)}… started with ${server.key()}")
+                    onStatus("dialogue ${dialogueId.take(8)}… started with ${server.key()}")
+                } else {
+                    Log.w(TAG, "dialogue ${dialogueId.take(8)}… with ${server.key()} not registered (slot taken or start cancelled) — releasing it on the server")
+                    scope.launch {
+                        postWithRetry { httpPost(server, "/stop?id=$dialogueId", null) }
+                    }
+                }
+            }
+            dialogueId
+        })
+        pendingStart = pending
+        streamDetected = true
+        return pending
     }
 
     /**
