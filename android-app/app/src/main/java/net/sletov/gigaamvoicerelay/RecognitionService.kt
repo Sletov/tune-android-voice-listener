@@ -635,6 +635,11 @@ class RecognitionService : Service() {
         // dialogue already ended and the relay's start guards were reset by
         // another source's line (see TextRelay.processLine)
         var utteranceStartFired = false
+        // per-utterance guard: this source's streamed words were suppressed as
+        // echoes of the dialogue owner's transcription of the same speech (see
+        // processStreamWord); logged once, and the finalized line inherits
+        // utteranceStartFired — /start for this utterance fired via the owner
+        var echoSuppressed = false
         val utterance = StringBuilder()
         // Incremental streaming detection: fed with each newly recognized
         // fragment only (bounded work per partial), reset per utterance.
@@ -721,6 +726,32 @@ class RecognitionService : Service() {
             }
             // ordinary word: enqueue when a dialogue is active, else hold
             if (textRelay.isDialogueActive()) {
+                // Cross-source echo suppression: two sources listening to the
+                // same speech (e.g. the processor phone's mic and a mic-mode
+                // device) transcribe the same words; streaming both would
+                // deliver every word to the server twice. The dialogue's
+                // owner (the source whose detection fired /start) streams;
+                // this source's words for the same utterance are dropped as
+                // echoes — they still count as streamed (the owner delivers
+                // them), so this source's finalized line carries only the
+                // true tail and the cross-source line dedup resolves the
+                // phrase exactly once, whichever source finalizes first.
+                // A genuinely different utterance (different first word than
+                // the owner's current utterance) is NOT an echo and is
+                // streamed as usual.
+                if (textRelay.isEchoUtterance(sourceKey, utterance.substring(0, end + 1))) {
+                    if (!echoSuppressed) {
+                        echoSuppressed = true
+                        // /start for this utterance fired via the owner's
+                        // detection — the finalized line must not detect the
+                        // code word again (even if the dialogue already ended)
+                        utteranceStartFired = true
+                        DiagLog.log("stream words not relayed ($sourceKey): echo of the active dialogue owner's utterance (same speech)")
+                    }
+                    streamedChars = end + 1
+                    holdStart = -1
+                    return
+                }
                 if (holdStart < 0) holdStart = start
                 // include the trailing space so the server's accumulated
                 // text keeps word separation (every processed word is
@@ -803,6 +834,10 @@ class RecognitionService : Service() {
             utterMs = 0; speechMs = 0; silenceAccum = 0; lineOpen = false
             stopWordHandled = false
             utteranceStartFired = false
+            echoSuppressed = false
+            // the utterance is finalized: drop its echo-registration so the
+            // next utterance starts with a clean slate
+            textRelay.clearUtterance(sourceKey)
             streamChecker.reset()
             // reset word-by-word streaming state for the next utterance
             streamPtr = 0; holdStart = -1
@@ -857,6 +892,9 @@ class RecognitionService : Service() {
             if (partial.isNotEmpty()) {
                 lineOpen = true
                 utterance.append(partial)
+                // register this utterance's text for cross-source echo
+                // comparison (see TextRelay.isEchoUtterance / processStreamWord)
+                textRelay.syncUtterance(sourceKey, utterance.toString())
                 // Live partials are droppable (tryEmit): when the UI falls
                 // behind, losing a fragment is harmless — the finalized line
                 // carries the full text. A suspend emit here would stall the

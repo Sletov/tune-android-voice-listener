@@ -53,11 +53,15 @@ import java.util.concurrent.atomic.AtomicBoolean
  *    (best effort, so it can release the dialogue).
  *
  * Duplicate text across sources is not processed: the same finalized line
- * recognized from two or more sources within 1 s (compared ignoring case and
- * punctuation — one speech picked up by two microphones, or one stream fed to
- * two sources) is an echo, not a command: the first copy is processed as
- * usual, every later copy from another source within the window is dropped
- * (see [registerLineOrDuplicateSource]).
+ * recognized from two or more sources within [DEDUPE_WINDOW_MS] (compared
+ * ignoring case and punctuation — one speech picked up by two microphones, or
+ * one stream fed to two sources) is an echo, not a command: the first copy is
+ * processed as usual, every later copy from another source within the window
+ * is dropped (see [registerLineOrDuplicateSource]). The word-by-word stream
+ * is echo-suppressed the same way: only the active dialogue's owner (the
+ * source whose detection fired /start) streams its words to the server; the
+ * other sources' words for the same utterance are dropped as echoes (see
+ * [isEchoUtterance] and RecognitionService.processStreamWord).
  *
  * Every request is retried: on error up to 2 additional attempts with a 50 ms
  * delay; if all attempts fail, the dialogue with that server is terminated.
@@ -188,6 +192,14 @@ class TextRelay(
     /** One registered finalized line: the normalized [norm] text, the
      *  [sourceKey] that produced it and its arrival time (elapsedRealtime ms). */
     private data class RecentLine(val norm: String, val sourceKey: String?, val timeMs: Long)
+
+    // Cross-source echo suppression of the word-by-word stream: the normalized
+    // text of each source's current utterance, registered by the read loops as
+    // recognition progresses (see [syncUtterance]/[clearUtterance]). Two
+    // sources listening to the same speech transcribe the same words; only the
+    // active dialogue's owner streams them, the other source's words are
+    // dropped as echoes (see [isEchoUtterance]). Guarded by dedupeLock.
+    private val utteranceNorms = HashMap<String, String>()
 
     // Inbound POST /stop listener: port is configurable and the listener is
     // started when recognition starts (Start button) and stopped when it stops.
@@ -395,6 +407,64 @@ class TextRelay(
      *  (the active server's code word, or any code word when no dialogue is
      *  active yet) or can be relayed as an ordinary word. */
     fun activeServerKey(): String? = activeDialogue?.server?.key()
+
+    /** The [sourceKey] of the audio source that started the active dialogue
+     *  (null if no dialogue is active). The read loops use it to decide who
+     *  owns the dialogue's real-time word stream: only the owner streams its
+     *  words to the server; the other sources' words for the same utterance
+     *  are echoes of the same speech (see [isEchoUtterance]). */
+    fun activeSourceKey(): String? = activeDialogue?.sourceKey
+
+    /** Registers the current utterance text [raw] of [sourceKey] (normalized
+     *  for comparison) for cross-source echo checking. Each read loop calls
+     *  this as recognition progresses and [clearUtterance] when the utterance
+     *  is finalized. */
+    fun syncUtterance(sourceKey: String?, raw: String) {
+        val key = sourceKey ?: return
+        val norm = normalizeForDedupe(raw)
+        synchronized(dedupeLock) { utteranceNorms[key] = norm }
+    }
+
+    /** Drops the registered utterance text of [sourceKey] (its utterance was
+     *  finalized; the next utterance re-registers on its first partial). */
+    fun clearUtterance(sourceKey: String?) {
+        val key = sourceKey ?: return
+        synchronized(dedupeLock) { utteranceNorms.remove(key) }
+    }
+
+    /** True when [sourceKey]'s current utterance ([mine] — the completed-word
+     *  prefix being streamed) is an echo of the active dialogue owner's
+     *  utterance: both transcribe the SAME speech (one speech picked up by
+     *  two microphones), so the echo source's streamed words must not be sent
+     *  to the server — the owner delivers them.
+     *
+     * The two normalized texts are compared by their FIRST word: the same
+     * speech recognized by two sources starts with the same word (usually
+     * the code word), while the following words may still differ slightly
+     * (two microphones, two recognizers) — a full-text comparison would let
+     * such near-identical echoes slip through and duplicate the stream. A
+     * genuinely different utterance (a different first word, e.g. another
+     * speaker without the code word) is NOT an echo and is streamed as usual.
+     *
+     * False when no dialogue is active, when [sourceKey] owns the dialogue
+     * (the owner always streams), or when the owner has no utterance
+     * registered yet (nothing to echo against). */
+    fun isEchoUtterance(sourceKey: String?, mine: String): Boolean {
+        val owner = activeSourceKey() ?: return false
+        if (owner == sourceKey) return false
+        val ownerNorm = synchronized(dedupeLock) { utteranceNorms[owner] }
+        if (ownerNorm.isNullOrEmpty()) return false
+        val myNorm = normalizeForDedupe(mine)
+        if (myNorm.isEmpty()) return false
+        return firstWord(myNorm) == firstWord(ownerNorm)
+    }
+
+    /** First word of a [normalizeForDedupe]-normalized text (words are
+     *  space-separated; the text is guaranteed non-empty by callers). */
+    private fun firstWord(norm: String): String {
+        val sp = norm.indexOf(' ')
+        return if (sp >= 0) norm.substring(0, sp) else norm
+    }
 
     /** Returns the stop word if [nextWord] is one of [server]'s stop words
      *  following [heldCodeWord] (only spaces/punctuation in between), i.e. the
@@ -1044,6 +1114,9 @@ class TextRelay(
         activeDialogue = null
         dialogueTimeoutJob?.cancel()
         dialogueTimeoutJob = null
+        // the registered utterance texts belonged to the finished dialogue's
+        // stream; the next dialogue re-registers them on its first partial
+        synchronized(dedupeLock) { utteranceNorms.clear() }
         Log.i(TAG, reason)
         onStatus(reason)
     }
