@@ -1,5 +1,6 @@
 package net.sletov.gigaamvoicerelay
 
+import android.os.SystemClock
 import android.util.Log
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
@@ -50,6 +51,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  *    POST /stop, and the phrase containing the stop word is not sent; the
  *    server is additionally notified with POST /stop?id={dialogueId}
  *    (best effort, so it can release the dialogue).
+ *
+ * Duplicate text across sources is not processed: the same finalized line
+ * recognized from two or more sources within 1 s (compared ignoring case and
+ * punctuation — one speech picked up by two microphones, or one stream fed to
+ * two sources) is an echo, not a command: the first copy is processed as
+ * usual, every later copy from another source within the window is dropped
+ * (see [registerLineOrDuplicateSource]).
  *
  * Every request is retried: on error up to 2 additional attempts with a 50 ms
  * delay; if all attempts fail, the dialogue with that server is terminated.
@@ -161,6 +169,19 @@ class TextRelay(
     // not detected (and /start not retried) a second time. Guarded by startLock.
     @Volatile private var streamDetected = false
 
+    // Cross-source deduplication of finalized lines: the same text recognized
+    // from two or more sources within DEDUPE_WINDOW_MS (compared ignoring case
+    // and punctuation) is an echo of one speech, not a command — the first
+    // copy is processed, later copies from other sources are dropped (see
+    // [registerLineOrDuplicateSource]). Guarded by dedupeLock; entries are
+    // appended in arrival order, so pruning only ever touches the front.
+    private val dedupeLock = Any()
+    private val recentLines = ArrayDeque<RecentLine>()
+
+    /** One registered finalized line: the normalized [norm] text, the
+     *  [sourceKey] that produced it and its arrival time (elapsedRealtime ms). */
+    private data class RecentLine(val norm: String, val sourceKey: String?, val timeMs: Long)
+
     // Inbound POST /stop listener: port is configurable and the listener is
     // started when recognition starts (Start button) and stopped when it stops.
     @Volatile private var stopCallbackPort: Int = Prefs.DEFAULT_STOP_CALLBACK_PORT
@@ -270,10 +291,17 @@ class TextRelay(
      *  the server can evaluate the accumulated phrase — even when the whole
      *  line was already streamed (empty tail). [sourceKey] identifies the
      *  audio source the line came from (dialogue bookkeeping: inbound /stop
-     *  and /error are forwarded to its control port). */
+     *  and /error are forwarded to its control port). Lines are deduplicated
+     *  across sources: the same text (ignoring case and punctuation) from
+     *  another source within [DEDUPE_WINDOW_MS] is an echo and is dropped. */
     fun onText(line: String, streamedChars: Int = 0, sourceKey: String? = null) {
         val text = line.trim()
         if (text.isEmpty()) return
+        val dupOf = registerLineOrDuplicateSource(text, sourceKey)
+        if (dupOf != null) {
+            Log.i(TAG, "duplicate text from ${sourceKey ?: "?"} ignored — same text already processed from $dupOf within ${DEDUPE_WINDOW_MS}ms: '$text'")
+            return
+        }
         val sent = streamedChars.coerceIn(0, text.length)
         if (sent >= text.length) {
             // Everything was already streamed word-by-word; still send the
@@ -283,6 +311,48 @@ class TextRelay(
             return
         }
         lineQueue.trySend(RelayItem.Line(text, sent, sourceKey))
+    }
+
+    /** Normalizes [text] for cross-source comparison: lowercased, letters and
+     *  digits only (punctuation and other symbols are removed, runs of
+     *  separators collapse to a single space). Returns "" when nothing
+     *  comparable is left. */
+    private fun normalizeForDedupe(text: String): String {
+        val sb = StringBuilder(text.length)
+        var pendingSpace = false
+        for (ch in text.lowercase()) {
+            if (ch.isLetterOrDigit()) {
+                if (pendingSpace && sb.isNotEmpty()) sb.append(' ')
+                pendingSpace = false
+                sb.append(ch)
+            } else {
+                pendingSpace = true
+            }
+        }
+        return sb.toString()
+    }
+
+    /** Registers the finalized [line] from [sourceKey] for cross-source
+     *  deduplication. If another source already produced the same text
+     *  (normalized: ignoring case and punctuation) within [DEDUPE_WINDOW_MS],
+     *  returns that source's key — the line is an echo and must not be
+     *  processed. Otherwise registers the line and returns null. A line with
+     *  nothing comparable (empty normalized text) is never a duplicate. */
+    private fun registerLineOrDuplicateSource(line: String, sourceKey: String?): String? {
+        val norm = normalizeForDedupe(line)
+        if (norm.isEmpty()) return null
+        val now = SystemClock.elapsedRealtime()
+        synchronized(dedupeLock) {
+            while (recentLines.isNotEmpty() && now - recentLines.first().timeMs > DEDUPE_WINDOW_MS) {
+                recentLines.removeFirst()
+            }
+            for (e in recentLines) {
+                if (e.norm == norm && e.sourceKey != sourceKey) return e.sourceKey
+            }
+            recentLines.addLast(RecentLine(norm, sourceKey, now))
+            while (recentLines.size > DEDUPE_MAX_ENTRIES) recentLines.removeFirst()
+            return null
+        }
     }
 
     /** Called with each batch of newly recognized complete words of the
@@ -1108,6 +1178,11 @@ class TextRelay(
         private const val RETRY_DELAY_MS = 50L
         private const val CONNECT_TIMEOUT_MS = 5000
         private const val READ_TIMEOUT_MS = 5000
+        // Cross-source dedup window for finalized lines (see onText): the same
+        // text from another source within this window is an echo, not a command.
+        private const val DEDUPE_WINDOW_MS = 1000L
+        // Bound for the dedup registry (pruned by window first, then by size).
+        private const val DEDUPE_MAX_ENTRIES = 64
     }
 }
 
