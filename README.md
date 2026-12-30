@@ -90,8 +90,13 @@ v4_rnnt_dynamic_e2e_tokenizer.model
 ```powershell
 python rebuild_phone_model.py
 # или явно:
-python rebuild_phone_model.py --model v4_rnnt --future-context-ms 160
+python rebuild_phone_model.py --model v4_rnnt --future-context-ms 320
 ```
+
+Потоковый контекст — 160 / 320 / 640 мс: чем больше контекст, тем ниже WER
+(порядка −11% на 320 мс и −18% на 640 мс относительно 160 мс), но тем выше
+задержка реакции на кодовые и стоп-слова. На телефоне развёрнута сборка
+с контекстом 320 мс.
 
 [rebuild_phone_model.py](rebuild_phone_model.py) выполняет весь цикл:
 
@@ -117,7 +122,7 @@ git clone https://github.com/salute-developers/GigaAM
 
 # 2. экспорт потокового ONNX (нужны torch + gigaam)
 cd android-app
-python export_mobile_onnx.py --model v4_rnnt --out model --future-context-ms 160
+python export_mobile_onnx.py --model v4_rnnt --out model --future-context-ms 320
 
 # 3. int8-квантование step-модели
 pip install onnx onnxruntime

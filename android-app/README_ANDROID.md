@@ -19,7 +19,7 @@ The app needs the **streaming ONNX** export (frontend + step graphs) plus the me
 
 ```powershell
 # from android-gigaam-voice-relay/android-app
-python export_mobile_onnx.py --model v4_rnnt --out model --future-context-ms 160
+python export_mobile_onnx.py --model v4_rnnt --out model --future-context-ms 320
 ```
 
 This produces (in `android-app/model/`): `mel_config.json`, `mel_filterbank.json`, `*.streaming.json`, `*_stream_frontend.onnx`, `*_stream_step.onnx`, `*_decoder.onnx`, `*_joint.onnx`, tokenizer `.model`, etc.
@@ -37,7 +37,7 @@ v4_rnnt_dynamic_e2e_joint.onnx
 v4_rnnt_dynamic_e2e_tokenizer.model
 ```
 
-Everything else the export creates (`*_encoder.onnx`, `*_raw_*.onnx`, `*.yaml`, `mel_filterbank.npy`) is not needed on the phone. A ready-to-copy archive `gigaam-v4_rnnt-phone-model.zip` (~540 MB) with these 8 files is in the repo root.
+Everything else the export creates (`*_encoder.onnx`, `*_raw_*.onnx`, `*.yaml`, `mel_filterbank.npy`) is not needed on the phone. A ready-to-copy archive `gigaam-v4_rnnt-phone-model.zip` (~227 MB, int8 step graph) with these 8 files is in the repo root.
 
 > Note: the export uses the GigaAM package (sibling `../GigaAM` is auto-detected via `PYTHONPATH`, or set it manually). The export must be done on a machine with torch+gigaam installed; inference on the phone is ONNX-only. With torch ≥ 2.16 (TorchScript removed) the export automatically skips the unused `advance` graph.
 
