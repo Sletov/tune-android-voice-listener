@@ -1,0 +1,168 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1480" height="2365" viewBox="0 0 1480 2365" font-family="'Segoe UI', 'PT Sans', Arial, sans-serif">
+<defs>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#37474f"/></marker>
+<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#78909c"/></marker>
+</defs>
+<rect width="1480" height="2365" fill="#ffffff"/>
+<text x="740.0" y="34" text-anchor="middle" font-size="20" font-weight="bold" fill="#263238">GigaAM Voice Relay — диаграмма последовательности: микрофон → обработчик → сервер текста</text>
+<text x="740.0" y="56" text-anchor="middle" font-size="12" fill="#607d8b">Processor mode: распознавание GigaAM ONNX на телефоне; TextRelay общается с серверами по HTTP (повтор: 3 попытки, задержка 50 мс)</text>
+<rect x="40" y="181" width="1400" height="310" rx="6" fill="#e8eef5"/>
+<rect x="40" y="181" width="4" height="310" rx="2" fill="#5c7c99"/>
+<text x="56" y="202" font-size="13" font-weight="bold" fill="#5c7c99">① Настройка — нажато Start</text>
+<rect x="40" y="509" width="1400" height="302" rx="6" fill="#e9f4ec"/>
+<rect x="40" y="509" width="4" height="302" rx="2" fill="#4e8a5e"/>
+<text x="56" y="530" font-size="13" font-weight="bold" fill="#4e8a5e">② Поток аудио и распознавание</text>
+<rect x="40" y="857" width="1400" height="332" rx="6" fill="#fbf1e2"/>
+<rect x="40" y="857" width="4" height="332" rx="2" fill="#b07d3a"/>
+<text x="56" y="878" font-size="13" font-weight="bold" fill="#b07d3a">③ Старт диалога — кодовое слово</text>
+<rect x="40" y="1207" width="1400" height="410" rx="6" fill="#f1ecf8"/>
+<rect x="40" y="1207" width="4" height="410" rx="2" fill="#7d5fa0"/>
+<text x="56" y="1228" font-size="13" font-weight="bold" fill="#7d5fa0">④ Стриминг текста на сервер</text>
+<rect x="40" y="1635" width="1400" height="568" rx="6" fill="#fbecec"/>
+<rect x="40" y="1635" width="4" height="568" rx="2" fill="#a05555"/>
+<text x="56" y="1656" font-size="13" font-weight="bold" fill="#a05555">⑤ Завершение диалога</text>
+<rect x="48" y="825" width="1384" height="1394" rx="4" fill="none" stroke="#8d9aa5" stroke-width="1.2"/>
+<path d="M48,825 h342 l10,11 v13 h-352 z" fill="#eceff1" stroke="#8d9aa5" stroke-width="1"/>
+<text x="58" y="841" font-size="12" font-weight="bold" fill="#455a64">loop — каждый новый диалог (новое кодовое слово)</text>
+<rect x="575" y="149" width="510" height="2178" rx="8" fill="#ffffff" opacity="0.45" stroke="#78909c" stroke-width="1.4"/>
+<text x="587" y="168" font-size="12" font-weight="bold" fill="#546e7a">Телефон обработчика — PROCESSOR mode</text>
+<rect x="52" y="1665" width="1376" height="532" rx="4" fill="none" stroke="#a1887f" stroke-width="1.2"/>
+<path d="M52,1665 h56 l10,11 v13 h-66 z" fill="#efebe9" stroke="#a1887f" stroke-width="1"/>
+<text x="62" y="1681" font-size="12" font-weight="bold" fill="#4e342e">alt</text>
+<text x="64" y="1701" font-size="12" font-weight="bold" font-style="italic" fill="#5d4037">[ сервер завершил диалог ]</text>
+<line x1="52" y1="1845" x2="1428" y2="1845" stroke="#a1887f" stroke-width="1" stroke-dasharray="5,4"/>
+<text x="64" y="1857" font-size="12" font-weight="bold" font-style="italic" fill="#5d4037">[ стоп-слово: кодовое слово + стоп-слово ]</text>
+<line x1="52" y1="2031" x2="1428" y2="2031" stroke="#a1887f" stroke-width="1" stroke-dasharray="5,4"/>
+<text x="64" y="2043" font-size="12" font-weight="bold" font-style="italic" fill="#5d4037">[ нет текста endDialogueTimeoutS секунд ]</text>
+<line x1="52" y1="2125" x2="1428" y2="2125" stroke="#a1887f" stroke-width="1" stroke-dasharray="5,4"/>
+<text x="64" y="2137" font-size="12" font-weight="bold" font-style="italic" fill="#5d4037">[ /start или /text не удалось (3 попытки) ]</text>
+<line x1="130" y1="141" x2="130" y2="2335" stroke="#90a4ae" stroke-width="1.3" stroke-dasharray="3,4"/>
+<line x1="410" y1="141" x2="410" y2="2335" stroke="#90a4ae" stroke-width="1.3" stroke-dasharray="3,4"/>
+<line x1="690" y1="141" x2="690" y2="2335" stroke="#90a4ae" stroke-width="1.3" stroke-dasharray="3,4"/>
+<line x1="970" y1="141" x2="970" y2="2335" stroke="#90a4ae" stroke-width="1.3" stroke-dasharray="3,4"/>
+<line x1="1330" y1="141" x2="1330" y2="2335" stroke="#90a4ae" stroke-width="1.3" stroke-dasharray="3,4"/>
+<rect x="93" y="76" width="74" height="65" rx="7" fill="#ffe0b2" stroke="#78909c" stroke-width="1.2"/>
+<text x="130" y="98" text-anchor="middle" font-size="13" font-weight="bold" fill="#263238">Спикер</text>
+<rect x="264" y="76" width="291" height="65" rx="7" fill="#bbdefb" stroke="#78909c" stroke-width="1.2"/>
+<text x="410" y="98" text-anchor="middle" font-size="13" font-weight="bold" fill="#263238">Источник аудио</text>
+<text x="410" y="115" text-anchor="middle" font-size="13" font-weight="normal" fill="#263238">телефон-микрофон (MICROPHONE mode)</text>
+<text x="410" y="132" text-anchor="middle" font-size="13" font-weight="normal" fill="#263238">или любой TCP-хост</text>
+<rect x="571" y="76" width="238" height="65" rx="7" fill="#c8e6c9" stroke="#78909c" stroke-width="1.2"/>
+<text x="690" y="98" text-anchor="middle" font-size="13" font-weight="bold" fill="#263238">RecognitionService</text>
+<text x="690" y="115" text-anchor="middle" font-size="13" font-weight="normal" fill="#263238">обработчик (PROCESSOR mode)</text>
+<text x="690" y="132" text-anchor="middle" font-size="13" font-weight="normal" fill="#263238">GigaAM ONNX + readLoop</text>
+<rect x="857" y="76" width="225" height="65" rx="7" fill="#e1bee7" stroke="#78909c" stroke-width="1.2"/>
+<text x="970" y="98" text-anchor="middle" font-size="13" font-weight="bold" fill="#263238">TextRelay</text>
+<text x="970" y="115" text-anchor="middle" font-size="13" font-weight="normal" fill="#263238">(в приложении обработчика)</text>
+<rect x="1235" y="76" width="191" height="65" rx="7" fill="#f8bbd0" stroke="#78909c" stroke-width="1.2"/>
+<text x="1330" y="98" text-anchor="middle" font-size="13" font-weight="bold" fill="#263238">Сервер текста</text>
+<text x="1330" y="115" text-anchor="middle" font-size="13" font-weight="normal" fill="#263238">(кодовые / стоп-слова)</text>
+<line x1="410" y1="219" x2="432" y2="219" stroke="#37474f" stroke-width="1.4" marker-end="url(#ar)"/>
+<rect x="432" y="209" width="245" height="44" rx="6" fill="#eceff1" stroke="#90a4ae" stroke-width="1.1"/>
+<text x="442" y="230" text-anchor="start" font-size="12" fill="#263238">MICROPHONE mode: AudioRecord,</text>
+<text x="442" y="246" text-anchor="start" font-size="12" fill="#263238">16 кГц mono s16le → TCP-приёмникам</text>
+<line x1="690" y1="311" x2="410" y2="311" stroke="#37474f" stroke-width="1.6" marker-end="url(#ar)"/>
+<text x="550" y="285" text-anchor="middle" font-size="13" fill="#263238">TCP-подключение к источнику host:port</text>
+<text x="550" y="301" text-anchor="middle" font-size="13" fill="#263238">(переподключение с backoff, до 10 с)</text>
+<line x1="690" y1="339" x2="712" y2="339" stroke="#37474f" stroke-width="1.4" marker-end="url(#ar)"/>
+<rect x="712" y="329" width="263" height="44" rx="6" fill="#eceff1" stroke="#90a4ae" stroke-width="1.1"/>
+<text x="722" y="350" text-anchor="start" font-size="12" fill="#263238">загрузка общей GigaAM ONNX-модели</text>
+<text x="722" y="366" text-anchor="start" font-size="12" fill="#263238">(своё состояние стрима на источник)</text>
+<line x1="970" y1="397" x2="992" y2="397" stroke="#37474f" stroke-width="1.4" marker-end="url(#ar)"/>
+<rect x="992" y="387" width="289" height="44" rx="6" fill="#eceff1" stroke="#90a4ae" stroke-width="1.1"/>
+<text x="1002" y="408" text-anchor="start" font-size="12" fill="#263238">слушатель POST /stop и /error</text>
+<text x="1002" y="424" text-anchor="start" font-size="12" fill="#263238">на порту stop-callback (по умолчанию 8080)</text>
+<line x1="970" y1="455" x2="992" y2="455" stroke="#37474f" stroke-width="1.4" marker-end="url(#ar)"/>
+<rect x="992" y="445" width="303" height="28" rx="6" fill="#eceff1" stroke="#90a4ae" stroke-width="1.1"/>
+<text x="1002" y="466" text-anchor="start" font-size="12" fill="#263238">предвычисление R2-D2-звуков кодовых слов</text>
+<rect x="148" y="537" width="245" height="78" rx="6" fill="#fffde7" stroke="#f9a825" stroke-width="1.1"/>
+<path d="M380,537 l12,12" stroke="#f9a825" stroke-width="1" fill="none"/>
+<text x="160" y="558" font-size="12" font-style="italic" fill="#5d4037">Собственный микрофон телефона</text>
+<text x="160" y="574" font-size="12" font-style="italic" fill="#5d4037">обработчика (use_phone_mic) идёт</text>
+<text x="160" y="590" font-size="12" font-style="italic" fill="#5d4037">в тот же конвейер readLoop</text>
+<text x="160" y="606" font-size="12" font-style="italic" fill="#5d4037">(источник с ключом «mic»)</text>
+<line x1="130" y1="653" x2="410" y2="653" stroke="#37474f" stroke-width="1.6" marker-end="url(#ar)"/>
+<text x="270" y="643" text-anchor="middle" font-size="13" fill="#263238">речь</text>
+<line x1="410" y1="715" x2="690" y2="715" stroke="#37474f" stroke-width="1.6" marker-end="url(#ar)"/>
+<text x="550" y="689" text-anchor="middle" font-size="13" fill="#263238">raw PCM, порции по 100 мс</text>
+<text x="550" y="705" text-anchor="middle" font-size="13" fill="#263238">(непрерывный поток, s16le mono 16 кГц)</text>
+<line x1="690" y1="743" x2="712" y2="743" stroke="#37474f" stroke-width="1.4" marker-end="url(#ar)"/>
+<rect x="712" y="733" width="298" height="60" rx="6" fill="#eceff1" stroke="#90a4ae" stroke-width="1.1"/>
+<text x="722" y="754" text-anchor="start" font-size="12" fill="#263238">ONNX-стриминг → частичный текст;</text>
+<text x="722" y="770" text-anchor="start" font-size="12" fill="#263238">накопление реплики, разделение по тишине</text>
+<text x="722" y="786" text-anchor="start" font-size="12" fill="#263238">(silencePauseMs / minUtteranceMs)</text>
+<line x1="690" y1="929" x2="970" y2="929" stroke="#37474f" stroke-width="1.6" marker-end="url(#ar)"/>
+<text x="830" y="903" text-anchor="middle" font-size="13" fill="#263238">частичный текст: найдено кодовое слово</text>
+<text x="830" y="919" text-anchor="middle" font-size="13" fill="#263238">(StreamChecker — срабатывает сразу)</text>
+<line x1="970" y1="975" x2="1330" y2="975" stroke="#37474f" stroke-width="1.6" marker-end="url(#ar)"/>
+<text x="1150" y="965" text-anchor="middle" font-size="13" fill="#263238">POST /start (без тела)</text>
+<line x1="1330" y1="1021" x2="970" y2="1021" stroke="#78909c" stroke-width="1.6" stroke-dasharray="6,4" marker-end="url(#arr)"/>
+<text x="1150" y="1011" text-anchor="middle" font-size="13" fill="#263238">200: dialogueId (UUID или JSON)</text>
+<line x1="970" y1="1049" x2="992" y2="1049" stroke="#37474f" stroke-width="1.4" marker-end="url(#ar)"/>
+<rect x="992" y="1039" width="339" height="76" rx="6" fill="#eceff1" stroke="#90a4ae" stroke-width="1.1"/>
+<text x="1002" y="1060" text-anchor="start" font-size="12" fill="#263238">звук кодового слова (детерминированный R2-D2);</text>
+<text x="1002" y="1076" text-anchor="start" font-size="12" fill="#263238">при наличии control-эндпоинта у источника —</text>
+<text x="1002" y="1092" text-anchor="start" font-size="12" fill="#263238">POST /start?word=… пересылается туда:</text>
+<text x="1002" y="1108" text-anchor="start" font-size="12" fill="#263238">звук играет control-хост (телефон-микрофон)</text>
+<rect x="988" y="1129" width="262" height="46" rx="6" fill="#fffde7" stroke="#f9a825" stroke-width="1.1"/>
+<path d="M1238,1129 l12,12" stroke="#f9a825" stroke-width="1" fill="none"/>
+<text x="1000" y="1150" font-size="12" font-style="italic" fill="#5d4037">активен только один диалог;</text>
+<text x="1000" y="1166" font-size="12" font-style="italic" fill="#5d4037">другие кодовые слова игнорируются</text>
+<line x1="690" y1="1279" x2="970" y2="1279" stroke="#37474f" stroke-width="1.6" marker-end="url(#ar)"/>
+<text x="830" y="1253" text-anchor="middle" font-size="13" fill="#263238">завершённые слова — слово за словом</text>
+<text x="830" y="1269" text-anchor="middle" font-size="13" fill="#263238">(кодовое слово удержано на одно слово)</text>
+<line x1="970" y1="1341" x2="1330" y2="1341" stroke="#37474f" stroke-width="1.6" marker-end="url(#ar)"/>
+<text x="1150" y="1315" text-anchor="middle" font-size="13" fill="#263238">POST /text?id={id}</text>
+<text x="1150" y="1331" text-anchor="middle" font-size="13" fill="#263238">порция слова с концевым пробелом</text>
+<line x1="1330" y1="1387" x2="970" y2="1387" stroke="#78909c" stroke-width="1.6" stroke-dasharray="6,4" marker-end="url(#arr)"/>
+<text x="1150" y="1377" text-anchor="middle" font-size="13" fill="#263238">200 OK</text>
+<line x1="690" y1="1415" x2="712" y2="1415" stroke="#37474f" stroke-width="1.4" marker-end="url(#ar)"/>
+<rect x="712" y="1405" width="282" height="28" rx="6" fill="#eceff1" stroke="#90a4ae" stroke-width="1.1"/>
+<text x="722" y="1426" text-anchor="start" font-size="12" fill="#263238">реплика финализирована (пауза тишины)</text>
+<line x1="690" y1="1475" x2="970" y2="1475" stroke="#37474f" stroke-width="1.6" marker-end="url(#ar)"/>
+<text x="830" y="1465" text-anchor="middle" font-size="13" fill="#263238">onText(line, streamedChars)</text>
+<line x1="970" y1="1537" x2="1330" y2="1537" stroke="#37474f" stroke-width="1.6" marker-end="url(#ar)"/>
+<text x="1150" y="1511" text-anchor="middle" font-size="13" fill="#263238">POST /text?id={id}&amp;final=1 — хвост;</text>
+<text x="1150" y="1527" text-anchor="middle" font-size="13" fill="#263238">может быть пустым — маркер конца фразы</text>
+<line x1="970" y1="1565" x2="992" y2="1565" stroke="#37474f" stroke-width="1.4" marker-end="url(#ar)"/>
+<rect x="992" y="1555" width="280" height="44" rx="6" fill="#eceff1" stroke="#90a4ae" stroke-width="1.1"/>
+<text x="1002" y="1576" text-anchor="start" font-size="12" fill="#263238">новый текст сбрасывает таймер простоя</text>
+<text x="1002" y="1592" text-anchor="start" font-size="12" fill="#263238">(endDialogueTimeoutS)</text>
+<line x1="1330" y1="1757" x2="970" y2="1757" stroke="#37474f" stroke-width="1.6" marker-end="url(#ar)"/>
+<text x="1150" y="1731" text-anchor="middle" font-size="13" fill="#263238">POST /stop?id={id}</text>
+<text x="1150" y="1747" text-anchor="middle" font-size="13" fill="#263238">(входящий на порт stop-callback)</text>
+<line x1="970" y1="1785" x2="992" y2="1785" stroke="#37474f" stroke-width="1.4" marker-end="url(#ar)"/>
+<rect x="992" y="1775" width="252" height="44" rx="6" fill="#eceff1" stroke="#90a4ae" stroke-width="1.1"/>
+<text x="1002" y="1796" text-anchor="start" font-size="12" fill="#263238">диалог завершён; звук «готово»</text>
+<text x="1002" y="1812" text-anchor="start" font-size="12" fill="#263238">(или пересылка /stop control-хосту)</text>
+<line x1="690" y1="1897" x2="970" y2="1897" stroke="#37474f" stroke-width="1.6" marker-end="url(#ar)"/>
+<text x="830" y="1887" text-anchor="middle" font-size="13" fill="#263238">стоп-слово обнаружено (readLoop)</text>
+<line x1="970" y1="1925" x2="992" y2="1925" stroke="#37474f" stroke-width="1.4" marker-end="url(#ar)"/>
+<rect x="992" y="1915" width="305" height="44" rx="6" fill="#eceff1" stroke="#90a4ae" stroke-width="1.1"/>
+<text x="1002" y="1936" text-anchor="start" font-size="12" fill="#263238">завершение локально; фраза со стоп-словом</text>
+<text x="1002" y="1952" text-anchor="start" font-size="12" fill="#263238">на сервер не отправляется</text>
+<line x1="970" y1="2001" x2="1330" y2="2001" stroke="#37474f" stroke-width="1.6" marker-end="url(#ar)"/>
+<text x="1150" y="1991" text-anchor="middle" font-size="13" fill="#263238">POST /stop?id={id} (best effort)</text>
+<line x1="970" y1="2065" x2="992" y2="2065" stroke="#37474f" stroke-width="1.4" marker-end="url(#ar)"/>
+<rect x="992" y="2055" width="306" height="44" rx="6" fill="#eceff1" stroke="#90a4ae" stroke-width="1.1"/>
+<text x="1002" y="2076" text-anchor="start" font-size="12" fill="#263238">таймер простоя — диалог завершён локально</text>
+<text x="1002" y="2092" text-anchor="start" font-size="12" fill="#263238">(тихо, без звука)</text>
+<line x1="970" y1="2159" x2="992" y2="2159" stroke="#37474f" stroke-width="1.4" marker-end="url(#ar)"/>
+<rect x="992" y="2149" width="218" height="28" rx="6" fill="#eceff1" stroke="#90a4ae" stroke-width="1.1"/>
+<text x="1002" y="2170" text-anchor="start" font-size="12" fill="#263238">диалог прерван; звук «ошибка»</text>
+<rect x="625" y="2245" width="410" height="62" rx="6" fill="#fffde7" stroke="#f9a825" stroke-width="1.1"/>
+<path d="M1023,2245 l12,12" stroke="#f9a825" stroke-width="1" fill="none"/>
+<text x="637" y="2266" font-size="12" font-style="italic" fill="#5d4037">Диалог завершён — новое кодовое слово: цикл повторяется.</text>
+<text x="637" y="2282" font-size="12" font-style="italic" fill="#5d4037">Stop: закрыть открытый диалог, остановить слушатель,</text>
+<text x="637" y="2298" font-size="12" font-style="italic" fill="#5d4037">отключить источники, выгрузить модель.</text>
+<line x1="120" y1="2341" x2="170" y2="2341" stroke="#37474f" stroke-width="1.6" marker-end="url(#ar)"/>
+<text x="178" y="2345" font-size="12" fill="#263238">запрос / действие</text>
+<line x1="320" y1="2341" x2="370" y2="2341" stroke="#78909c" stroke-width="1.6" stroke-dasharray="6,4" marker-end="url(#arr)"/>
+<text x="378" y="2345" font-size="12" fill="#263238">ответ / подтверждение</text>
+<rect x="540" y="2332" width="40" height="18" rx="4" fill="#eceff1" stroke="#90a4ae"/>
+<text x="588" y="2345" font-size="12" fill="#263238">внутренний шаг</text>
+<rect x="700" y="2332" width="40" height="18" rx="4" fill="#fffde7" stroke="#f9a825"/>
+<text x="748" y="2345" font-size="12" fill="#263238">примечание</text>
+<line x1="860" y1="2341" x2="910" y2="2341" stroke="#90a4ae" stroke-width="1.3" stroke-dasharray="3,4"/>
+<text x="918" y="2345" font-size="12" fill="#263238">линия жизни</text>
+</svg>

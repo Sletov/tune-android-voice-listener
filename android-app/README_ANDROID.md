@@ -72,6 +72,8 @@ In **Settings → Text relay servers** you can configure any number of remote se
 
 ### Protocol
 
+The full interaction sequence — microphone source → processor phone → text server (dialogue start, word-by-word streaming, stop-word / server-stop / timeout endings, control-endpoint sound forwarding) — is illustrated in [sequence-diagram.svg](docs/sequence-diagram.svg).
+
 When a code word appears in the recognized text (case-insensitive substring match):
 
 1. `POST http://<host>:<port>/start` — no body. The request is sent **immediately** as soon as the code word appears in the streaming recognition of the current utterance — the app does not wait for the utterance to be finalized. The response must contain the dialogue id: either a bare UUID string or JSON `{"dialogueId": "..."}`. The app remembers it.
