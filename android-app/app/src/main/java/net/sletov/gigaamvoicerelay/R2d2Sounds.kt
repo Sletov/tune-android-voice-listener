@@ -155,6 +155,20 @@ object R2d2Sounds {
     )
 
     /**
+     * Action start (server's POST /do before executing a skill): two
+     * identical short beeps — "task received, getting to work". Distinct
+     * from the start pair (rising warbles), the done run and the error
+     * wail, so it is never confused with dialogue signals.
+     */
+    val ACTION_START: Spec = Spec(
+        listOf(
+            Blip(1200, 1200, 70, vibratoDepthHz = 60, vibratoRateHz = 25),
+            Blip(1200, 1200, 70, vibratoDepthHz = 60, vibratoRateHz = 25)
+        ),
+        gapMs = 80
+    )
+
+    /**
      * Renders [spec] to 16 kHz mono s16le little-endian PCM: each blip is a
      * pitch sweep with vibrato and a touch of the second harmonic (robotic
      * R2-D2 timbre), with a fast fade in/out and silence gaps between blips.

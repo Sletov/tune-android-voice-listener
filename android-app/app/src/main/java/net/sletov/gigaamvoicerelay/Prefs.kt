@@ -81,7 +81,7 @@ object Prefs {
 
     /**
      * Microphone mode: TCP port on which the app listens for HTTP API requests
-     * (POST /stop, POST /error). Defaults to 8081.
+     * (POST /start, /stop, /error, /do). Defaults to 8081.
      */
     const val DEFAULT_MIC_HTTP_PORT = 8081
 

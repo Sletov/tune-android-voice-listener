@@ -64,10 +64,14 @@ import java.util.concurrent.atomic.AtomicBoolean
  *  - dialogue finished (server's POST /stop or a stop word): a rising
  *    three-step chirp run;
  *  - dialogue terminated due to an error (/start or /text failed): a
- *    descending wail.
+ *    descending wail;
+ *  - action start (server's POST /do, sent before executing a mapped
+ *    skill): two identical beeps; played on the device that captured the
+ *    dialogue's audio — on this phone, or forwarded to the source's
+ *    control host (see below).
  *
  * When the audio source feeding a dialogue has a control endpoint, the
- * dialogue events (/start, /stop, /error) are forwarded to it and the
+ * dialogue events (/start, /stop, /error, /do) are forwarded to it and the
  * processor phone stays silent for that dialogue (the control host plays
  * the sounds instead); see [sourceHasControl] and [playSignalUnlessSourceControlled].
  */
@@ -76,7 +80,7 @@ class TextRelay(
     /**
      * Notified when a dialogue event must be forwarded to the source host that
      * feeds the dialogue. Arguments: the source key ("host:port"), the
-     * endpoint ("start", "stop" or "error") and — for "start" only — the
+     * endpoint ("start", "stop", "error" or "do") and — for "start" only — the
      * detected code word (null otherwise), so the control host can play the
      * word's sound (the microphone-mode device receives it as /start?word=...). The
      * callback owner (RecognitionService) maps the key to the source's
@@ -87,7 +91,7 @@ class TextRelay(
      * True when the audio source identified by [sourceKey] has a control
      * endpoint (controlHost:controlPort) configured. When it does, the
      * dialogue sounds are played by that control host (it receives the
-     * forwarded /start, /stop and /error), so the processor phone stays
+     * forwarded /start, /stop, /error and /do), so the processor phone stays
      * silent for this dialogue instead of double-playing them. Default: never
      * (all sounds stay on the processor phone).
      */
@@ -109,7 +113,7 @@ class TextRelay(
 
     /** [sourceKey] identifies the audio source ("host:port" or "mic") whose
      *  recognized speech started this dialogue; used to forward the dialogue
-     *  events (/start on detection, inbound /stop and /error) to the source's
+     *  events (/start on detection, inbound /stop, /error and /do) to the source's
      *  control port and to decide whether the dialogue sounds are played on
      *  the processor phone or left to the control host (see sourceHasControl). */
     private data class ActiveDialogue(val server: TextServer, val dialogueId: String, val sourceKey: String? = null)
@@ -184,12 +188,17 @@ class TextRelay(
         }
     }
 
-    /** Start listening for POST /stop and POST /error callbacks on the
-     *  configured port. */
+    /** Start listening for POST /stop, POST /error and POST /do callbacks on
+     *  the configured port. */
     fun startStopServer() {
         if (!stopServerRunning.compareAndSet(false, true)) return
         val port = stopCallbackPort
-        val server = StopCallbackServer(port, { dialogueId -> handleStopCallback(dialogueId) }, { handleErrorCallback() })
+        val server = StopCallbackServer(
+            port,
+            { dialogueId -> handleStopCallback(dialogueId) },
+            { handleErrorCallback() },
+            { handleDoCallback() },
+        )
         stopServer = server
         thread(name = "gigaam-stop-server", isDaemon = true) {
             try {
@@ -852,6 +861,27 @@ class TextRelay(
         forwardSourceControl(active.sourceKey, "error")
     }
 
+    /**
+     * Inbound POST /do from the relay server: the server is about to execute
+     * a skill (a mapped code phrase was recognized). Plays the "action
+     * start" sound on the device where the dialogue's audio was captured:
+     * on this phone when the source is local (e.g. the phone's own mic),
+     * otherwise /do is forwarded to the source's control host — a
+     * microphone-mode device plays the sound there (same mechanism as the
+     * other dialogue signals, see [playSignalUnlessSourceControlled]).
+     */
+    private fun handleDoCallback() {
+        val sourceKey = activeDialogue?.sourceKey
+        if (sourceKey == null) {
+            // No active dialogue (e.g. it ended right before /do arrived):
+            // play the sound on this phone.
+            Log.i(TAG, "do callback with no active dialogue — playing action-start sound locally")
+            playSignal(Signal.ACTION_START)
+            return
+        }
+        playSignalUnlessSourceControlled(Signal.ACTION_START, sourceKey)
+    }
+
     private fun forwardSourceControl(sourceKey: String?, endpoint: String, codeWord: String? = null) {
         val cb = onSourceControl ?: return
         val key = sourceKey ?: return
@@ -930,7 +960,10 @@ class TextRelay(
         DIALOGUE_DONE,
 
         /** Dialogue terminated due to an error (/start or /text failed): a descending wail. */
-        DIALOGUE_ERROR
+        DIALOGUE_ERROR,
+
+        /** Action start (server's POST /do before executing a skill): two identical beeps. */
+        ACTION_START
     }
 
     /**
@@ -969,7 +1002,7 @@ class TextRelay(
     /**
      * Plays [signal] on the processor phone unless the audio source feeding
      * the dialogue has a control endpoint. When the source has one, the
-     * corresponding event (/start, /stop, /error) is forwarded to its control
+     * corresponding event (/start, /stop, /error or /do) is forwarded to its control
      * host, which plays the sound there — so the processor phone stays
      * silent for this dialogue instead of double-playing it. [sourceKey]
      * identifies the source of the dialogue the signal belongs to.
@@ -985,11 +1018,13 @@ class TextRelay(
     }
 
     /** The source-control endpoint corresponding to a dialogue signal:
-     *  CODE_WORD -> "start", DIALOGUE_DONE -> "stop", DIALOGUE_ERROR -> "error". */
+     *  CODE_WORD -> "start", DIALOGUE_DONE -> "stop", DIALOGUE_ERROR -> "error",
+     *  ACTION_START -> "do". */
     private fun signalEndpoint(signal: Signal): String = when (signal) {
         Signal.CODE_WORD -> "start"
         Signal.DIALOGUE_DONE -> "stop"
         Signal.DIALOGUE_ERROR -> "error"
+        Signal.ACTION_START -> "do"
     }
 
     /**
@@ -997,14 +1032,16 @@ class TextRelay(
      * engine [R2d2Sounds] (the same synthesis microphone mode uses, so the
      * sounds are identical in both modes): CODE_WORD uses the deterministic
      * spec of the detected code word (generic pair when no word is known),
-     * DIALOGUE_DONE / DIALOGUE_ERROR use the generic sequences. Runs on a
-     * daemon thread; failures are logged but never thrown (best-effort).
+     * DIALOGUE_DONE / DIALOGUE_ERROR / ACTION_START use the generic
+     * sequences. Runs on a daemon thread; failures are logged but never
+     * thrown (best-effort).
      */
     private fun playSignal(signal: Signal, codeWord: String? = null) {
         val spec = when {
             signal == Signal.CODE_WORD && !codeWord.isNullOrBlank() -> codeWordSpec(codeWord)
             signal == Signal.CODE_WORD -> R2d2Sounds.START
             signal == Signal.DIALOGUE_DONE -> R2d2Sounds.DONE
+            signal == Signal.ACTION_START -> R2d2Sounds.ACTION_START
             else -> R2d2Sounds.ERROR
         }
         val label = if (signal == Signal.CODE_WORD && !codeWord.isNullOrBlank()) {
@@ -1027,14 +1064,15 @@ class TextRelay(
 }
 
 /**
- * Minimal HTTP/1.1 server that accepts POST /stop?id={dialogueId} and
- * POST /error callbacks from text-relay servers and replies 200 OK.
- * Everything else gets 404.
+ * Minimal HTTP/1.1 server that accepts POST /stop?id={dialogueId},
+ * POST /error and POST /do callbacks from text-relay servers and replies
+ * 200 OK. Everything else gets 404.
  */
 class StopCallbackServer(
     private val port: Int,
     private val onStop: (String) -> Unit,
     private val onError: () -> Unit = {},
+    private val onDo: () -> Unit = {},
 ) {
     @Volatile private var running = false
     private var serverSocket: ServerSocket? = null
@@ -1090,6 +1128,11 @@ class StopCallbackServer(
                 ) {
                     respond(s, 200, "OK")
                     onError()
+                } else if (parts.size >= 2 && parts[0].equals("POST", true) &&
+                    parts[1].substringBefore('?') == "/do"
+                ) {
+                    respond(s, 200, "OK")
+                    onDo()
                 } else {
                     respond(s, 404, "Not Found")
                 }

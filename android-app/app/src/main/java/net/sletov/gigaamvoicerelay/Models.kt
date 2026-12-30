@@ -5,11 +5,12 @@ package net.sletov.gigaamvoicerelay
  *
  * Optionally a control endpoint ([controlHost]:[controlPort]) can be
  * configured: when set, the app forwards the dialogue events to
- * `http://controlHost:controlPort/start`, `.../stop` and `.../error` (POST) —
- * /start when a dialogue fed by this source begins, /stop and /error when the
- * relay server ends it — so the control host can react to dialogue events.
- * The relay also stays silent for such dialogues: the control host plays the
- * sounds instead.
+ * `http://controlHost:controlPort/start`, `.../stop`, `.../error` and
+ * `.../do` (POST) — /start when a dialogue fed by this source begins,
+ * /stop and /error when the relay server ends it, /do when the server is
+ * about to execute a mapped skill — so the control host can react to
+ * dialogue events. The relay also stays silent for such dialogues: the
+ * control host plays the sounds instead.
  *
  * [enabled] deactivates a source without removing it: a deactivated source
  * stays in the configured list (shown faded in Settings) but the service does

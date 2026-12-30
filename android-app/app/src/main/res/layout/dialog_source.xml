@@ -33,7 +33,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
-        app:helpText="Control endpoint: host:port for /start, /stop and /error requests. When set, POST /start?word=&lt;code word&gt; is sent to http://controlHost:controlPort/start when a dialogue fed by this source begins (the word parameter lets a microphone-mode device play the word's deterministic R2-D2 sound), and POST /stop and /error received for that dialogue are forwarded to .../stop and .../error. This phone stays silent for such dialogues — the control host plays the sounds."
+        app:helpText="Control endpoint: host:port for /start, /stop, /error and /do requests. When set, POST /start?word=&lt;code word&gt; is sent to http://controlHost:controlPort/start when a dialogue fed by this source begins (the word parameter lets a microphone-mode device play the word's deterministic R2-D2 sound), POST /stop, /error and /do received for that dialogue are forwarded to .../stop, .../error and .../do, and POST /do is sent when the relay server is about to execute a mapped skill (the control host plays the action-start sound). This phone stays silent for such dialogues — the control host plays the sounds."
         app:labelText="Control endpoint (optional)" />
 
     <LinearLayout

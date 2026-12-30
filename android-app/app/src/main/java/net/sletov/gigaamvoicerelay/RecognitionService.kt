@@ -40,8 +40,8 @@ import kotlin.math.sqrt
  *    configured relay servers / UI.
  *  - MICROPHONE: the model is NOT used; the phone microphone is streamed raw
  *    to TCP receivers that connect to the configured audio port
- *    (MicrophoneRelay), while a small HTTP API accepts POST /stop and
- *    POST /error (each plays a sound).
+ *    (MicrophoneRelay), while a small HTTP API accepts POST /start, /stop,
+ *    /error and /do (each plays a sound).
  *
  * Switching modes in Settings restarts the service in the new mode
  * (applyAppMode); both modes never run at the same time.
@@ -122,7 +122,7 @@ class RecognitionService : Service() {
     // microphone-mode engine: mic -> TCP receivers + HTTP /stop /error API
     private lateinit var microphoneRelay: MicrophoneRelay
 
-    // sourceKey -> control endpoint (host, port) for /stop and /error
+    // sourceKey -> control endpoint (host, port) for /stop, /error and /do
     // forwarding (processor mode); only sources with a control endpoint appear
     private val sourceControlPorts = ConcurrentHashMap<String, Pair<String, Int>>()
 
@@ -144,8 +144,8 @@ class RecognitionService : Service() {
             onStatus = { msg -> emit("system", msg, true) },
             onSourceControl = { sourceKey, endpoint, codeWord -> notifySourceControl(sourceKey, endpoint, codeWord) },
             // a source with a control endpoint gets the dialogue events
-            // forwarded (/start, /stop, /error) and plays the sounds itself,
-            // so this phone stays silent for its dialogues
+            // forwarded (/start, /stop, /error, /do) and plays the sounds
+            // itself, so this phone stays silent for its dialogues
             sourceHasControl = { sourceKey -> sourceKey != null && sourceControlPorts.containsKey(sourceKey) }
         )
         textRelay.setServers(Prefs.getTextServers(this))
@@ -265,8 +265,8 @@ class RecognitionService : Service() {
 
     /**
      * Microphone mode: stream the phone microphone to TCP receivers and serve
-     * the /stop and /error HTTP API (no model involved). Requires the
-     * RECORD_AUDIO runtime permission.
+     * the /start, /stop, /error and /do HTTP API (no model involved). Requires
+     * the RECORD_AUDIO runtime permission.
      */
     private fun startMicrophoneMode() {
         DiagLog.log("startMicrophoneMode: audioPort=${Prefs.getMicAudioPort(this)} httpPort=${Prefs.getMicHttpPort(this)}")
@@ -278,7 +278,7 @@ class RecognitionService : Service() {
         microphoneRelay.start()
         emit(
             "system",
-            "Microphone mode started. Mic streams to receivers on port ${Prefs.getMicAudioPort(this)}, HTTP API (/stop, /error) on port ${Prefs.getMicHttpPort(this)}",
+            "Microphone mode started. Mic streams to receivers on port ${Prefs.getMicAudioPort(this)}, HTTP API (/start, /stop, /error, /do) on port ${Prefs.getMicHttpPort(this)}",
             true
         )
         updateNotif("Microphone mode")
@@ -379,13 +379,13 @@ class RecognitionService : Service() {
     }
 
     /**
-     * Forwards a dialogue event (POST /start, /stop or /error) to the control
-     * endpoint configured for the audio source that feeds the dialogue (processor
-     * mode). For /start the detected code word is appended as a URL-encoded
-     * `?word=...` query parameter, so the control host (a microphone-mode
-     * device) can play the word's deterministic R2-D2 sound. Best effort: up
-     * to 3 attempts with a short delay; failures are reported to the UI but
-     * never crash the service.
+     * Forwards a dialogue event (POST /start, /stop, /error or /do) to the
+     * control endpoint configured for the audio source that feeds the
+     * dialogue (processor mode). For /start the detected code word is
+     * appended as a URL-encoded `?word=...` query parameter, so the control
+     * host (a microphone-mode device) can play the word's deterministic
+     * R2-D2 sound. Best effort: up to 3 attempts with a short delay;
+     * failures are reported to the UI but never crash the service.
      */
     private fun notifySourceControl(sourceKey: String, endpoint: String, codeWord: String? = null) {
         val (ctrlHost, ctrlPort) = sourceControlPorts[sourceKey] ?: run {
@@ -633,7 +633,7 @@ class RecognitionService : Service() {
         // Incremental streaming detection: fed with each newly recognized
         // fragment only (bounded work per partial), reset per utterance.
         // sourceKey ties the dialogue started from this source to it, so
-        // inbound /stop and /error can be forwarded to its control port.
+        // inbound /stop, /error and /do can be forwarded to its control port.
         val streamChecker = textRelay.newStreamChecker(sourceKey)
 
         // Word-by-word streaming to the relay: completed words are sent as soon

@@ -30,6 +30,9 @@ import java.net.URLDecoder
  *    uses — [R2d2Sounds] — so the same word sounds the same in both modes)
  *  - POST /stop  → play the "dialogue finished" sound
  *  - POST /error → play the "error" sound
+ *  - POST /do    → play the "action start" sound (the processor-mode phone
+ *    forwards the relay server's POST /do here when this device feeds the
+ *    dialogue: the server is about to execute a mapped skill)
  *
  * Audio format pushed to receivers: 16 kHz, 16-bit signed, mono little-endian
  * PCM — exactly the format a processor-mode TCP source feeds, so a receiver
@@ -279,6 +282,11 @@ class MicrophoneRelay(
                         onLog("microphone mode: playing error sound")
                         R2d2Sounds.play(R2d2Sounds.ERROR, volumeLevel, "error", toneLock)
                         "error sound played"
+                    }
+                    method == "POST" && path == "/do" -> {
+                        onLog("microphone mode: playing action-start sound")
+                        R2d2Sounds.play(R2d2Sounds.ACTION_START, volumeLevel, "do", toneLock)
+                        "action start sound played"
                     }
                     else -> null
                 }
