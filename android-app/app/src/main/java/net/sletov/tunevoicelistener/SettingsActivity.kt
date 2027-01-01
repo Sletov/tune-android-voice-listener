@@ -59,6 +59,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var stopPortInput: EditText
     private lateinit var micCheckBox: CheckBox
     private lateinit var debugCheck: CheckBox
+    private lateinit var ambientCheck: CheckBox
+    private lateinit var ambientOverlay: AmbientOverlay
     private lateinit var modeSpinner: Spinner
     private lateinit var micAudioPortInput: EditText
     private lateinit var micHttpPortInput: EditText
@@ -138,6 +140,8 @@ class SettingsActivity : AppCompatActivity() {
         stopPortInput = findViewById(R.id.stopPortInput)
         micCheckBox = findViewById(R.id.usePhoneMicCheck)
         debugCheck = findViewById(R.id.debugCheck)
+        ambientCheck = findViewById(R.id.ambientCheck)
+        ambientOverlay = AmbientOverlay(this)
         modeSpinner = findViewById(R.id.modeSpinner)
         micAudioPortInput = findViewById(R.id.micAudioPortInput)
         micHttpPortInput = findViewById(R.id.micHttpPortInput)
@@ -166,6 +170,20 @@ class SettingsActivity : AppCompatActivity() {
             showHelp(
                 "Debug logging",
                 "When on: diagnostic breadcrumbs are written to diag.log (Android/data/<package>/files/diag.log) and the transcription log is shown on the main screen (Transcription section). When off: nothing is written to diag.log and the Transcription section on the main screen is hidden. Turning the switch on starts a fresh log; the recognition itself keeps working in both states."
+            )
+        }
+        // Ambient display: idle blackout + the dialogue circle. Toggled live,
+        // persisted immediately.
+        ambientCheck.isChecked = Prefs.getAmbient(this)
+        ambientCheck.setOnClickListener {
+            val want = ambientCheck.isChecked
+            Prefs.setAmbient(this, want)
+            ambientOverlay.setEnabled(want)
+        }
+        findViewById<ImageButton>(R.id.ambientHelpBtn).setOnClickListener {
+            showHelp(
+                "Ambient display",
+                "When on: after 60 seconds without any touch the whole interface goes pure black (the screen stays dark on AMOLED) until the next tap anywhere on the screen. During an active code-word dialogue a white circle appears in the centre of the screen on the device whose audio source feeds the dialogue: it pulses while words are recognized and disappears when the dialogue stops (/stop). Recognition is not affected in either state."
             )
         }
         // Operating mode selector: the app runs in exactly one mode at a time.
@@ -603,10 +621,22 @@ class SettingsActivity : AppCompatActivity() {
         microphoneSettingsGroup.visibility = if (mode == Prefs.AppMode.MICROPHONE) View.VISIBLE else View.GONE
     }
 
+    override fun onResume() {
+        super.onResume()
+        ambientOverlay.onResume()
+    }
+
+    // Any touch counts as user input for the idle blackout (see AmbientOverlay).
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        ambientOverlay.onUserInput()
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onPause() {
         // Persist any pending field edits immediately, so nothing is lost
         // when Settings is closed (there is no Save button).
         flushAutoSave()
+        ambientOverlay.onPause()
         super.onPause()
     }
 

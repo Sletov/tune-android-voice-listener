@@ -33,6 +33,9 @@ import java.net.URLDecoder
  *  - POST /do    → play the "action start" sound (the processor-mode phone
  *    forwards the relay server's POST /do here when this device feeds the
  *    dialogue: the server is about to execute a mapped skill)
+ *  - POST /circle?event=show|hide|word → ambient-display circle event for a
+ *    dialogue this device's microphone feeds (the processor-mode phone
+ *    forwards it): show/hide the white circle, word pulses it
  *
  * Audio format pushed to receivers: 16 kHz, 16-bit signed, mono little-endian
  * PCM — exactly the format a processor-mode TCP source feeds, so a receiver
@@ -43,7 +46,11 @@ class MicrophoneRelay(
     private val httpPort: Int,
     volumeLevel: Double,
     private val onLog: (String) -> Unit,
-    private val onCaptureFailed: () -> Unit
+    private val onCaptureFailed: () -> Unit,
+    /** Ambient display: a dialogue-circle event (show / hide / word) arrived
+     * for a dialogue this device's microphone feeds (forwarded by the
+     * processor-mode phone via POST /circle). */
+    private val onCircle: (String) -> Unit = {}
 ) {
     @Volatile
     var running = false
@@ -287,6 +294,18 @@ class MicrophoneRelay(
                         onLog("microphone mode: playing action-start sound")
                         R2d2Sounds.play(R2d2Sounds.ACTION_START, volumeLevel, "do", toneLock)
                         "action start sound played"
+                    }
+                    method == "POST" && path == "/circle" -> {
+                        val ev = params["event"].orEmpty()
+                        if (ev == "show" || ev == "hide" || ev == "word") {
+                            // word events are high-frequency: diag.log only,
+                            // never the UI status line
+                            DiagLog.vlog("microphone mode: circle event '$ev'")
+                            onCircle(ev)
+                            "circle event '$ev' applied"
+                        } else {
+                            null
+                        }
                     }
                     else -> null
                 }

@@ -18,6 +18,25 @@ object Prefs {
     private const val KEY_VOLUME_LEVEL = "volume_level"
     private const val KEY_WAS_RUNNING = "was_running"
     private const val KEY_DEBUG = "debug"
+    private const val KEY_AMBIENT = "ambient_mode"
+
+    /**
+     * Ambient display switch (Settings → "Ambient display"). When on: after
+     * 60 s without any touch the whole UI goes pure black (AMOLED-friendly,
+     * status/navigation bars hidden) until the next tap, and a white circle
+     * in the centre marks an active code-word dialogue on the device that
+     * owns the dialogue's audio source (pulsing while words arrive). When
+     * off, neither the blackout nor the circle is shown. Defaults to off.
+     */
+    fun getAmbient(context: Context): Boolean {
+        val sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        return sp.getBoolean(KEY_AMBIENT, false)
+    }
+
+    fun setAmbient(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_AMBIENT, enabled).apply()
+    }
 
     /**
      * Debug logging switch (Settings → "Debug logging"). When on, diagnostic

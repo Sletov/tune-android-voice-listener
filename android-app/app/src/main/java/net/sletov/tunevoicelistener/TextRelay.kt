@@ -110,6 +110,17 @@ class TextRelay(
      * (all sounds stay on the processor phone).
      */
     private val sourceHasControl: (String?) -> Boolean = { false },
+    /**
+     * Notified about the dialogue-circle lifecycle (ambient display feature).
+     * Arguments: the [sourceKey] of the audio source feeding the dialogue and
+     * the event — "show" when the dialogue started (code word recognized),
+     * "word" when words of the dialogue are recognized (pulse), "hide" when
+     * the dialogue ends (server /stop, stop word, error, timeout, local stop).
+     * The callback owner (RecognitionService) routes the event to the device
+     * that owns the source's audio (its control host, or the local UI for the
+     * phone's own microphone). Null = no circle events.
+     */
+    private val onDialogueCircle: ((String?, String) -> Unit)? = null,
 ) {
     /** Playback volume for the generated signals (0.05..1.0), changeable live. */
     @Volatile private var volumeLevel: Double = 1.0
@@ -549,6 +560,8 @@ class TextRelay(
         }
         // New text arrived -> the idle-timeout window restarts.
         resetDialogueTimeout(active)
+        // ambient display: words of the dialogue arrive -> smooth circle blink
+        onDialogueCircle?.invoke(active.sourceKey, "word")
         sendText(active.server, active.dialogueId, text)
     }
 
@@ -917,6 +930,9 @@ class TextRelay(
                 if (registered) {
                     Log.i(TAG, "dialogue ${dialogueId.take(8)}… started with ${server.key()}")
                     onStatus("dialogue ${dialogueId.take(8)}… started with ${server.key()}")
+                    // ambient display: the circle appears on the device whose
+                    // audio source feeds this dialogue
+                    onDialogueCircle?.invoke(sourceKey, "show")
                 } else {
                     Log.w(TAG, "dialogue ${dialogueId.take(8)}… with ${server.key()} not registered (slot taken or start cancelled) — releasing it on the server")
                     scope.launch {
@@ -1119,6 +1135,8 @@ class TextRelay(
         synchronized(dedupeLock) { utteranceNorms.clear() }
         Log.i(TAG, reason)
         onStatus(reason)
+        // ambient display: the circle disappears with the dialogue
+        onDialogueCircle?.invoke(active.sourceKey, "hide")
     }
 
     /** Restart the idle-timeout countdown because new text arrived. */

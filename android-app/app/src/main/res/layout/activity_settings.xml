@@ -335,5 +335,29 @@
                 android:src="@drawable/ic_help" />
         </LinearLayout>
 
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <CheckBox
+                android:id="@+id/ambientCheck"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Ambient display (idle black screen + dialogue circle)" />
+
+            <ImageButton
+                android:id="@+id/ambientHelpBtn"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/help"
+                android:padding="6dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_help" />
+        </LinearLayout>
+
     </LinearLayout>
 </ScrollView>

@@ -56,6 +56,9 @@ class MainActivity : AppCompatActivity() {
     // Transcription section is hidden and no lines are accumulated/rendered.
     private var debugEnabled = false
 
+    // Ambient display (Prefs.getAmbient): idle blackout + dialogue circle.
+    private lateinit var ambient: AmbientOverlay
+
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             service = (binder as RecognitionService.LocalBinder).get()
@@ -129,6 +132,9 @@ class MainActivity : AppCompatActivity() {
             renderLive()
         }
 
+        // ambient layer (blackout + dialogue circle) goes on the decor view
+        ambient = AmbientOverlay(this)
+
         val i = Intent(this, RecognitionService::class.java)
         ContextCompat.startForegroundService(this, i)
         bindService(i, conn, Context.BIND_AUTO_CREATE)
@@ -137,7 +143,20 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         applyDebugSettings()
+        ambient.onResume()
         if (bound) loadFromPrefs() else renderModelPath()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        ambient.onPause()
+    }
+
+    // Any touch on the screen counts as user input for the idle blackout
+    // (the overlay lifts the black screen and restarts the 60 s countdown).
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        ambient.onUserInput()
+        return super.dispatchTouchEvent(ev)
     }
 
     /** Applies the debug-logging setting to the Transcription section:
@@ -202,6 +221,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleEvent(ev: TranscriptEvent) {
+        if (ev.source == "circle") {
+            // dialogue-circle events routed to this device (it owns the audio
+            // source of the dialogue): show / word (pulse) / hide
+            when (ev.text) {
+                "show" -> ambient.showCircle()
+                "word" -> ambient.pulseCircle()
+                "hide" -> ambient.hideCircle()
+            }
+            return
+        }
         if (ev.source == "system") {
             appendLine("[system] ${ev.text}")
             status.text = ev.text

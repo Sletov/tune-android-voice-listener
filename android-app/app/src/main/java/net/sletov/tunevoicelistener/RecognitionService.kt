@@ -146,7 +146,10 @@ class RecognitionService : Service() {
             // a source with a control endpoint gets the dialogue events
             // forwarded (/start, /stop, /error, /do) and plays the sounds
             // itself, so this phone stays silent for its dialogues
-            sourceHasControl = { sourceKey -> sourceKey != null && sourceControlPorts.containsKey(sourceKey) }
+            sourceHasControl = { sourceKey -> sourceKey != null && sourceControlPorts.containsKey(sourceKey) },
+            // ambient display: dialogue-circle events go to the device that
+            // owns the dialogue's audio source (see routeCircleEvent)
+            onDialogueCircle = { sourceKey, event -> routeCircleEvent(sourceKey, event) }
         )
         textRelay.setServers(Prefs.getTextServers(this))
         textRelay.setEndDialogueTimeout(endDialogueTimeoutS)
@@ -168,7 +171,10 @@ class RecognitionService : Service() {
             emit("system", "Microphone mode stopped: microphone capture failed", true)
             running = false
             updateNotif("Stopped")
-        }
+        },
+        // ambient display: the processor-mode phone forwards the dialogue's
+        // circle events to this device's HTTP API (POST /circle?event=...)
+        onCircle = { event -> emit("circle", event, true) }
     )
 
     /**
@@ -438,6 +444,56 @@ class RecognitionService : Service() {
                 delay(50)
             }
             if (!ok) emit("system", "Failed to forward /$endpoint to $ctrlHost:$ctrlPort", true)
+        }
+    }
+
+    /**
+     * Routes a dialogue-circle event (ambient display) to the device that owns
+     * the dialogue's audio source: the source's control host (a microphone-mode
+     * device, POST /circle?event=...) when it has one, the local UI when the
+     * source is this phone's own microphone. A source without a control
+     * endpoint has no known device, so no circle is shown for it.
+     */
+    private fun routeCircleEvent(sourceKey: String?, event: String) {
+        if (sourceKey == null) return
+        val ctrl = sourceControlPorts[sourceKey]
+        if (ctrl != null) {
+            postCircleEvent(ctrl, event)
+        } else if (sourceKey == MIC_SOURCE_KEY) {
+            emit("circle", event, true)
+        }
+    }
+
+    /** POSTs a circle event (show / hide / word) to a source's control host.
+     * Best effort: "word" events are high-frequency and sent once without
+     * retries, show/hide get the usual short retry; failures only go to
+     * diag.log (the circle is a visual aid, never worth failing a dialogue). */
+    private fun postCircleEvent(ctrl: Pair<String, Int>, event: String) {
+        val (host, port) = ctrl
+        val url = URL("http://$host:$port/circle?event=$event")
+        scope.launch {
+            val attempts = if (event == "word") 1 else 3
+            var ok = false
+            for (attempt in 0 until attempts) {
+                try {
+                    val conn = url.openConnection() as HttpURLConnection
+                    try {
+                        conn.requestMethod = "POST"
+                        conn.connectTimeout = 3000
+                        conn.readTimeout = 3000
+                        ok = conn.responseCode in 200..299
+                    } finally {
+                        conn.disconnect()
+                    }
+                } catch (e: Throwable) {
+                    DiagLog.vlog("POST /circle?event=$event attempt ${attempt + 1} to $host:$port failed: ${e.message}")
+                }
+                if (ok) break
+                delay(50)
+            }
+            if (!ok && event != "word") {
+                DiagLog.vlog("POST /circle?event=$event to $host:$port failed")
+            }
         }
     }
 
