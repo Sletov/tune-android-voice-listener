@@ -16,6 +16,7 @@ object Prefs {
     private const val KEY_MIC_AUDIO_PORT = "mic_audio_port"
     private const val KEY_MIC_HTTP_PORT = "mic_http_port"
     private const val KEY_VOLUME_LEVEL = "volume_level"
+    private const val KEY_MIC_GAIN = "mic_gain"
     private const val KEY_WAS_RUNNING = "was_running"
     private const val KEY_DEBUG = "debug"
     private const val KEY_AMBIENT = "ambient_mode"
@@ -204,6 +205,29 @@ object Prefs {
     fun setVolumeLevel(context: Context, level: Double) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
             .edit().putFloat(KEY_VOLUME_LEVEL, level.toFloat()).apply()
+    }
+
+    /**
+     * Microphone capture gain (0.5..4.0, default 1.0 = off): multiplies the
+     * amplitude of the samples captured from the phone microphone before they
+     * are recognized (processor-mode phone-mic source) or streamed to the
+     * receivers (microphone mode). Raises the effective sensitivity when the
+     * device's mic path is quiet; Android/Flyme expose no hardware mic gain
+     * to apps, so the boost is done in software.
+     */
+    const val MIN_MIC_GAIN = 0.5
+    const val MAX_MIC_GAIN = 4.0
+    const val DEFAULT_MIC_GAIN = 1.0
+
+    fun getMicGain(context: Context): Double {
+        val sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        val v = sp.getFloat(KEY_MIC_GAIN, DEFAULT_MIC_GAIN.toFloat()).toDouble()
+        return if (v in MIN_MIC_GAIN..MAX_MIC_GAIN) v else DEFAULT_MIC_GAIN
+    }
+
+    fun setMicGain(context: Context, gain: Double) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            .edit().putFloat(KEY_MIC_GAIN, gain.toFloat()).apply()
     }
 
     /** Default silence pause (ms) after which an utterance line is closed. */

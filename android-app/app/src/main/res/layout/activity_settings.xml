@@ -398,5 +398,20 @@
             android:inputType="number"
             android:singleLine="true" />
 
+        <net.sletov.tunevoicelistener.HelpLabel
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            app:labelText="Microphone capture gain, ×"
+            app:helpText="Multiplies the amplitude of the samples captured from the phone microphone before they are recognized / streamed to receivers: raise it above 1.0 when the device's mic path is quiet and quiet speech is not recognized (Android exposes no hardware mic gain to apps, so the boost is software). Range 0.5-4.0, default 1.0 (off). Applies in both modes: the microphone-mode stream and the processor-mode phone-mic source. Applied live, without restarting." />
+
+        <EditText
+            android:id="@+id/micGainInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="0.5-4.0 (default 1.0)"
+            android:inputType="numberDecimal"
+            android:singleLine="true" />
+
     </LinearLayout>
 </ScrollView>

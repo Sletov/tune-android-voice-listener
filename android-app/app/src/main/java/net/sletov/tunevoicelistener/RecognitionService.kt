@@ -27,6 +27,7 @@ import java.net.Socket
 import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
@@ -116,6 +117,11 @@ class RecognitionService : Service() {
     // mic joins the TCP sources as an extra source with key MIC_SOURCE_KEY
     @Volatile private var usePhoneMic: Boolean = false
 
+    // software capture gain applied to the phone-mic samples before they are
+    // recognized (0.5..4.0, 1.0 = off); changeable live — MicChunkSource reads
+    // it per chunk, the microphone-mode relay gets it via applyMicGain()
+    @Volatile private var micGain: Double = Prefs.DEFAULT_MIC_GAIN
+
     // operating mode (PROCESSOR / MICROPHONE); the app runs in exactly one mode
     @Volatile private var appMode: Prefs.AppMode = Prefs.DEFAULT_APP_MODE
 
@@ -137,6 +143,7 @@ class RecognitionService : Service() {
         sources.addAll(Prefs.getSources(this))
         silenceMs = Prefs.getSilencePauseMs(this)
         usePhoneMic = Prefs.getUsePhoneMic(this)
+        micGain = Prefs.getMicGain(this)
         endDialogueTimeoutS = Prefs.getEndDialogueTimeoutS(this)
         appMode = Prefs.getAppMode(this)
         refreshSourceControlPorts()
@@ -166,6 +173,7 @@ class RecognitionService : Service() {
         audioPort = audioPort,
         httpPort = httpPort,
         volumeLevel = Prefs.getVolumeLevel(this),
+        micGain = micGain,
         onLog = { msg -> emit("system", msg, true) },
         onCaptureFailed = {
             emit("system", "Microphone mode stopped: microphone capture failed", true)
@@ -398,6 +406,15 @@ class RecognitionService : Service() {
         textRelay.setVolumeLevel(level)
     }
 
+    /** Apply a new microphone capture gain immediately. The processor-mode
+     * phone-mic source reads [micGain] per chunk; the microphone-mode relay
+     * gets it via [MicrophoneRelay.setMicGain] — no restart needed either. */
+    fun applyMicGain(gain: Double) {
+        micGain = gain.coerceIn(Prefs.MIN_MIC_GAIN, Prefs.MAX_MIC_GAIN)
+        microphoneRelay.setMicGain(micGain)
+        DiagLog.log("applyMicGain -> $micGain")
+    }
+
     /**
      * Forwards a dialogue event (POST /start, /stop, /error or /do) to the
      * control endpoint configured for the audio source that feeds the
@@ -601,7 +618,7 @@ class RecognitionService : Service() {
                         ar = createMicRecord()
                             ?: throw IllegalStateException("AudioRecord unavailable (sample rate unsupported?)")
                         ar.startRecording()
-                        DiagLog.log("microphone recording started ($key) ${ar.sampleRate}Hz")
+                        DiagLog.log("microphone recording started ($key) ${ar.sampleRate}Hz gain=$micGain")
                         emit(key, "recording", false)
                         backoff = 1000L
                         readLoop(key, MicChunkSource(ar), rec)
@@ -684,8 +701,12 @@ class RecognitionService : Service() {
      * and drops the stale audio on its own (built-in latency cap).
      */
     private inner class MicChunkSource(private val record: AudioRecord) : PcmChunkSource {
-        override suspend fun readChunk(buf: ByteArray): Int =
-            withContext(Dispatchers.IO) { record.read(buf, 0, buf.size) }
+        override suspend fun readChunk(buf: ByteArray): Int {
+            val n = withContext(Dispatchers.IO) { record.read(buf, 0, buf.size) }
+            val gain = micGain
+            if (n > 0 && gain != 1.0) applyGainToS16le(buf, n, gain)
+            return n
+        }
         override fun backlogMs(): Long = 0
     }
 
@@ -1032,6 +1053,26 @@ class RecognitionService : Service() {
         // [startFired] = the streaming check already fired /start for this
         // utterance; the relay must not detect the code word again here.
         if (relay) textRelay.onText(text, streamedChars, sourceKey, startFired)
+    }
+
+    /**
+     * Multiplies the first [len] bytes of [buf] (s16le, little-endian) by
+     * [gain] in place, rounding and clamping to the s16 range — the software
+     * capture gain (Settings → "Microphone capture gain") applied to the
+     * phone-mic samples before recognition.
+     */
+    private fun applyGainToS16le(buf: ByteArray, len: Int, gain: Double) {
+        var end = minOf(len, buf.size)
+        end -= end % 2 // whole samples only
+        var i = 0
+        while (i < end) {
+            var s = (buf[i].toInt() and 0xff) or (buf[i + 1].toInt() shl 8)
+            if (s and 0x8000 != 0) s -= 0x10000 // sign-extend to Int
+            s = (s * gain).roundToInt().coerceIn(-32768, 32767)
+            buf[i] = (s and 0xff).toByte()
+            buf[i + 1] = ((s shr 8) and 0xff).toByte()
+            i += 2
+        }
     }
 
     private fun pcmRmsS16(bytes: ByteArray, len: Int): Float {

@@ -62,6 +62,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var ambientCheck: CheckBox
     private lateinit var ambientDimCheck: CheckBox
     private lateinit var ambientBrightnessInput: EditText
+    private lateinit var micGainInput: EditText
     private lateinit var ambientOverlay: AmbientOverlay
     private lateinit var modeSpinner: Spinner
     private lateinit var micAudioPortInput: EditText
@@ -145,6 +146,7 @@ class SettingsActivity : AppCompatActivity() {
         ambientCheck = findViewById(R.id.ambientCheck)
         ambientDimCheck = findViewById(R.id.ambientDimCheck)
         ambientBrightnessInput = findViewById(R.id.ambientBrightnessInput)
+        micGainInput = findViewById(R.id.micGainInput)
         ambientOverlay = AmbientOverlay(this)
         modeSpinner = findViewById(R.id.modeSpinner)
         micAudioPortInput = findViewById(R.id.micAudioPortInput)
@@ -207,6 +209,16 @@ class SettingsActivity : AppCompatActivity() {
             val v = ambientBrightnessInput.text.toString().trim().toIntOrNull()
             if (v != null && v in Prefs.MIN_CIRCLE_BRIGHTNESS..Prefs.MAX_CIRCLE_BRIGHTNESS) {
                 Prefs.setAmbientCircleBrightness(this, v)
+            }
+        }
+        // Microphone capture gain (both modes): persisted immediately, applied
+        // live to a running service (no restart).
+        micGainInput.setText(Prefs.getMicGain(this).toString())
+        micGainInput.doAfterTextChanged {
+            val v = micGainInput.text.toString().trim().toDoubleOrNull()
+            if (v != null && v in Prefs.MIN_MIC_GAIN..Prefs.MAX_MIC_GAIN) {
+                Prefs.setMicGain(this, v)
+                service?.applyMicGain(v)
             }
         }
         // Operating mode selector: the app runs in exactly one mode at a time.

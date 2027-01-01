@@ -17,6 +17,8 @@ import java.io.PrintStream
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * Microphone mode: the phone's own microphone is captured and streamed raw —
@@ -40,11 +42,16 @@ import java.net.URLDecoder
  * Audio format pushed to receivers: 16 kHz, 16-bit signed, mono little-endian
  * PCM — exactly the format a processor-mode TCP source feeds, so a receiver
  * can point its configured source at this stream as-is.
+ *
+ * The recorded samples are multiplied by a software capture gain
+ * ([Prefs] `mic_gain`, Settings → "Microphone capture gain") before being
+ * broadcast, to raise the effective sensitivity of a quiet mic path.
  */
 class MicrophoneRelay(
     private val audioPort: Int,
     private val httpPort: Int,
     volumeLevel: Double,
+    micGain: Double,
     private val onLog: (String) -> Unit,
     private val onCaptureFailed: () -> Unit,
     /** Ambient display: a dialogue-circle event (show / hide / word) arrived
@@ -62,6 +69,15 @@ class MicrophoneRelay(
 
     fun setVolumeLevel(level: Double) {
         volumeLevel = level.coerceIn(0.05, 1.0)
+    }
+
+    /** Capture gain (0.5..4.0) applied to the recorded samples, changeable
+     * live: the capture loop reads it on every chunk, no restart needed. */
+    @Volatile
+    private var micGain: Double = micGain.coerceIn(Prefs.MIN_MIC_GAIN, Prefs.MAX_MIC_GAIN)
+
+    fun setMicGain(gain: Double) {
+        micGain = gain.coerceIn(Prefs.MIN_MIC_GAIN, Prefs.MAX_MIC_GAIN)
     }
 
     /** The ports this engine was created with (for change detection). */
@@ -147,27 +163,32 @@ class MicrophoneRelay(
                 onCaptureFailed()
                 return@launch
             }
-            val record = try {
-                AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                    rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
-                    maxOf(minBuf, rate)
-                ).apply { if (state != AudioRecord.STATE_INITIALIZED) release() }
-            } catch (_: Throwable) {
-                null
-            } ?: run {
-                // Fallback to the plain MIC source, like the processor-mode mic.
-                try {
+            // Source preference order, same as the processor-mode mic
+            // (RecognitionService.createMicRecord): VOICE_RECOGNITION first
+            // (platform processing tuned for recognition), falling back to
+            // plain MIC. A constructor failure or a non-initialized state
+            // falls through to the next source.
+            var opened: AudioRecord? = null
+            var sourceName = ""
+            for ((src, name) in listOf(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION to "VOICE_RECOGNITION",
+                MediaRecorder.AudioSource.MIC to "MIC"
+            )) {
+                val ar = try {
                     AudioRecord(
-                        MediaRecorder.AudioSource.MIC,
-                        rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                        src, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
                         maxOf(minBuf, rate)
                     )
                 } catch (_: Throwable) {
                     null
+                } ?: continue
+                if (ar.state == AudioRecord.STATE_INITIALIZED) {
+                    opened = ar; sourceName = name; break
                 }
+                try { ar.release() } catch (_: Throwable) {}
             }
-            if (record == null || record.state != AudioRecord.STATE_INITIALIZED) {
+            val record = opened
+            if (record == null) {
                 onLog("microphone mode: microphone capture failed to initialize")
                 running = false
                 onCaptureFailed()
@@ -182,12 +203,42 @@ class MicrophoneRelay(
                 onCaptureFailed()
                 return@launch
             }
-            onLog("microphone mode: capturing microphone")
+            onLog("microphone mode: capturing microphone (source=$sourceName, gain=$micGain)")
             val buf = ShortArray(1600)
+            // Level stats for the periodic diag line — post-gain, i.e. the
+            // level that is actually streamed / recognized. DiagLog.log is a
+            // no-op while debug logging is off.
+            var diagAtMs = System.currentTimeMillis()
+            var rmsAcc = 0.0
+            var peak = 0
+            var samples = 0L
             try {
                 while (isActive) {
                     val n = record.read(buf, 0, buf.size)
                     if (n <= 0) continue
+                    val gain = micGain
+                    if (gain != 1.0) {
+                        // Software capture gain: the platform exposes no
+                        // hardware mic gain to apps, so a quiet mic path is
+                        // boosted here — round (not truncate) and clamp to
+                        // the s16 range.
+                        for (i in 0 until n) {
+                            buf[i] = (buf[i] * gain).roundToInt().coerceIn(-32768, 32767).toShort()
+                        }
+                    }
+                    for (i in 0 until n) {
+                        val v = buf[i].toInt()
+                        val a = if (v < 0) -v else v
+                        if (a > peak) peak = a
+                        rmsAcc += v.toDouble() * v
+                    }
+                    samples += n
+                    val nowMs = System.currentTimeMillis()
+                    if (nowMs - diagAtMs >= 5000) {
+                        val rms = if (samples > 0) sqrt(rmsAcc / samples) else 0.0
+                        DiagLog.log("mic capture: source=$sourceName gain=$gain rms=${rms.toInt()} peak=$peak")
+                        diagAtMs = nowMs; rmsAcc = 0.0; peak = 0; samples = 0
+                    }
                     val bytes = shortArrayToBytes(buf, n)
                     broadcast(bytes)
                 }
