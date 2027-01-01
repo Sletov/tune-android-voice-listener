@@ -109,7 +109,10 @@
         android:layout_height="120dp"
         android:dividerHeight="1dp" />
 
+    <!-- Hidden together with the scroll view below when debug logging is off
+         (MainActivity.applyDebugSettings). -->
     <TextView
+        android:id="@+id/transcriptHeader"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="Transcription:"

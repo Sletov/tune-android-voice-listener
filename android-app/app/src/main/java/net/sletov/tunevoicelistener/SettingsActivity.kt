@@ -58,6 +58,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var volumeLevelInput: EditText
     private lateinit var stopPortInput: EditText
     private lateinit var micCheckBox: CheckBox
+    private lateinit var debugCheck: CheckBox
     private lateinit var modeSpinner: Spinner
     private lateinit var micAudioPortInput: EditText
     private lateinit var micHttpPortInput: EditText
@@ -136,6 +137,7 @@ class SettingsActivity : AppCompatActivity() {
         volumeLevelInput = findViewById(R.id.volumeLevelInput)
         stopPortInput = findViewById(R.id.stopPortInput)
         micCheckBox = findViewById(R.id.usePhoneMicCheck)
+        debugCheck = findViewById(R.id.debugCheck)
         modeSpinner = findViewById(R.id.modeSpinner)
         micAudioPortInput = findViewById(R.id.micAudioPortInput)
         micHttpPortInput = findViewById(R.id.micHttpPortInput)
@@ -152,6 +154,20 @@ class SettingsActivity : AppCompatActivity() {
         micAudioPortInput.setText(Prefs.getMicAudioPort(this).toString())
         micHttpPortInput.setText(Prefs.getMicHttpPort(this).toString())
         micCheckBox.isChecked = Prefs.getUsePhoneMic(this)
+        // Debug logging: file breadcrumbs + the main screen's Transcription
+        // log. Toggled live (same process), persisted immediately.
+        debugCheck.isChecked = Prefs.getDebug(this)
+        debugCheck.setOnClickListener {
+            val want = debugCheck.isChecked
+            Prefs.setDebug(this, want)
+            DiagLog.setEnabled(want)
+        }
+        findViewById<ImageButton>(R.id.debugHelpBtn).setOnClickListener {
+            showHelp(
+                "Debug logging",
+                "When on: diagnostic breadcrumbs are written to diag.log (Android/data/<package>/files/diag.log) and the transcription log is shown on the main screen (Transcription section). When off: nothing is written to diag.log and the Transcription section on the main screen is hidden. Turning the switch on starts a fresh log; the recognition itself keeps working in both states."
+            )
+        }
         // Operating mode selector: the app runs in exactly one mode at a time.
         val modeNames = listOf("Microphone (mic → TCP stream, no model)", "Processor (model → text servers)")
         val modeAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, modeNames)

@@ -26,6 +26,12 @@ object DiagLog {
     private const val ROTATED = "diag.log.1"
     private var file: File? = null
     private var debuggable = false
+
+    // Debug logging switch (Settings → "Debug logging", Prefs.getDebug). When
+    // off, log()/vlog() write nothing: neither the file nor logcat. Toggled at
+    // runtime from the settings screen; enabling starts a fresh log.
+    @Volatile
+    private var enabled = false
     private val lock = Any()
     private val fmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
@@ -33,14 +39,11 @@ object DiagLog {
         synchronized(lock) {
             if (file != null) return
             debuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+            enabled = Prefs.getDebug(context)
             val dir = context.getExternalFilesDir(null)
             val f = dir?.let { File(it, "diag.log") }
             file = f
-            try {
-                f?.writeText("") // fresh log per launch
-                dir?.let { File(it, ROTATED) }?.delete()
-            } catch (_: Throwable) {
-            }
+            if (enabled) truncateLocked(dir, f)
             val prev = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { t, e ->
                 log("UNCAUGHT on '${t.name}':\n${Log.getStackTraceString(e)}")
@@ -52,7 +55,27 @@ object DiagLog {
         }
     }
 
+    /** Called from the settings screen when the debug checkbox is toggled.
+     * Enabling starts a fresh log (same semantics as a fresh launch). */
+    fun setEnabled(value: Boolean) {
+        synchronized(lock) {
+            if (enabled == value) return
+            enabled = value
+            if (value) truncateLocked(file?.parentFile, file)
+        }
+    }
+
+    /** Caller must hold [lock]: fresh diag.log (and drop the rotated one). */
+    private fun truncateLocked(dir: File?, f: File?) {
+        try {
+            f?.writeText("") // fresh log per launch / per enable
+            dir?.let { File(it, ROTATED) }?.delete()
+        } catch (_: Throwable) {
+        }
+    }
+
     fun log(msg: String) {
+        if (!enabled) return // debug logging off: write nothing
         val f = file ?: return
         val line = try {
             synchronized(lock) { fmt.format(Date()) + " " + msg }

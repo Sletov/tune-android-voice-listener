@@ -17,6 +17,24 @@ object Prefs {
     private const val KEY_MIC_HTTP_PORT = "mic_http_port"
     private const val KEY_VOLUME_LEVEL = "volume_level"
     private const val KEY_WAS_RUNNING = "was_running"
+    private const val KEY_DEBUG = "debug"
+
+    /**
+     * Debug logging switch (Settings → "Debug logging"). When on, diagnostic
+     * breadcrumbs are written to diag.log and the main screen shows the
+     * Transcription log; when off, nothing is written to the file and the
+     * Transcription section is hidden. Defaults to off: a production install
+     * stays quiet until debugging is explicitly turned on.
+     */
+    fun getDebug(context: Context): Boolean {
+        val sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        return sp.getBoolean(KEY_DEBUG, false)
+    }
+
+    fun setDebug(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_DEBUG, enabled).apply()
+    }
 
     /**
      * Whether recognition was running when the process last died. Persisted so

@@ -7,6 +7,7 @@ import android.content.ServiceConnection
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.ListView
@@ -30,6 +31,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var latestText: TextView
     private lateinit var transcript: TextView
     private lateinit var scroll: ScrollView
+    private lateinit var transcriptHeader: TextView
     private lateinit var sourcesList: ListView
     private lateinit var adapter: ArrayAdapter<String>
 
@@ -50,6 +52,10 @@ class MainActivity : AppCompatActivity() {
         renderLive()
     }
 
+    // Debug-logging switch mirror (Prefs.getDebug): when off, the
+    // Transcription section is hidden and no lines are accumulated/rendered.
+    private var debugEnabled = false
+
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             service = (binder as RecognitionService.LocalBinder).get()
@@ -57,11 +63,13 @@ class MainActivity : AppCompatActivity() {
             loadFromPrefs()
             history.clear()
             historyLineCount = 0
-            val snapshot = service?.transcriptSnapshot().orEmpty()
-            history.append(snapshot)
-            historyLineCount = snapshot.count { it == '\n' }
-            trimHistory()
-            renderLive()
+            if (debugEnabled) {
+                val snapshot = service?.transcriptSnapshot().orEmpty()
+                history.append(snapshot)
+                historyLineCount = snapshot.count { it == '\n' }
+                trimHistory()
+                renderLive()
+            }
             observe()
             status.text = if (Prefs.getAppMode(this@MainActivity) == Prefs.AppMode.MICROPHONE) {
                 "Ready. Microphone mode: Start streams the phone mic to TCP receivers (Settings → mode, ports)."
@@ -92,7 +100,9 @@ class MainActivity : AppCompatActivity() {
             transcript.revealOnFocusHint = false
         }
         scroll = findViewById(R.id.scroll)
+        transcriptHeader = findViewById(R.id.transcriptHeader)
         sourcesList = findViewById(R.id.sourcesList)
+        debugEnabled = Prefs.getDebug(this)
 
         adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, sourceItems)
         sourcesList.adapter = adapter
@@ -126,7 +136,29 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        applyDebugSettings()
         if (bound) loadFromPrefs() else renderModelPath()
+    }
+
+    /** Applies the debug-logging setting to the Transcription section:
+     * hidden entirely when off (and the accumulated log dropped, so turning
+     * it on again starts a fresh log); shown when on. Runs on every resume so
+     * a toggle in Settings takes effect right away. */
+    private fun applyDebugSettings() {
+        val debug = Prefs.getDebug(this)
+        if (debug != debugEnabled) {
+            debugEnabled = debug
+            if (!debug) {
+                history.clear()
+                historyLineCount = 0
+                sourceBuffers.clear()
+                transcript.text = ""
+            }
+        }
+        val vis = if (debug) View.VISIBLE else View.GONE
+        transcriptHeader.visibility = vis
+        scroll.visibility = vis
+        if (debug) renderLive()
     }
 
     private fun loadFromPrefs() {
@@ -211,6 +243,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun appendLine(line: String) {
+        if (!debugEnabled) return // debug logging off: the log is not kept
         history.append(line).append('\n')
         historyLineCount++
         trimHistory()
@@ -243,6 +276,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderLive() {
+        if (!debugEnabled) return // Transcription section hidden
         // Newest first: live partials on top, then the history in reverse
         // order. Incoming lines therefore appear at the TOP of the log —
         // where a reader watching the live log already is — and the view
