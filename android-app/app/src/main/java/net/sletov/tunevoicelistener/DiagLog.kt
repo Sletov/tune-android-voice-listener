@@ -18,6 +18,12 @@ import java.util.Locale
  */
 object DiagLog {
     private const val TAG = "TuneVoiceListener"
+    // Cap for diag.log: a long session must not inflate the file to hundreds
+    // of MB (observed in the field: 364 MB / 23 h of per-chunk breadcrumbs).
+    // Once the cap is passed the file is rotated once to diag.log.1 and a
+    // fresh one is started; both are removed on the next launch.
+    private const val MAX_BYTES = 4L * 1024 * 1024
+    private const val ROTATED = "diag.log.1"
     private var file: File? = null
     private var debuggable = false
     private val lock = Any()
@@ -27,10 +33,12 @@ object DiagLog {
         synchronized(lock) {
             if (file != null) return
             debuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-            val f = context.getExternalFilesDir(null)?.let { File(it, "diag.log") }
+            val dir = context.getExternalFilesDir(null)
+            val f = dir?.let { File(it, "diag.log") }
             file = f
             try {
                 f?.writeText("") // fresh log per launch
+                dir?.let { File(it, ROTATED) }?.delete()
             } catch (_: Throwable) {
             }
             val prev = Thread.getDefaultUncaughtExceptionHandler()
@@ -53,9 +61,24 @@ object DiagLog {
         }
         Log.i(TAG, line)
         try {
-            synchronized(lock) { f.appendText(line + "\n") }
+            synchronized(lock) {
+                if (f.length() > MAX_BYTES) rotateLocked(f)
+                f.appendText(line + "\n")
+            }
         } catch (_: Throwable) {
         }
+    }
+
+    /** Caller must hold [lock]: move the full log to diag.log.1, start fresh. */
+    private fun rotateLocked(f: File) {
+        try {
+            val old = File(f.parentFile, ROTATED)
+            old.delete()
+            if (f.renameTo(old)) return // appendText() below creates a fresh file
+        } catch (_: Throwable) {
+        }
+        // rotation failed (odd filesystem): truncate instead of growing past the cap
+        f.writeText("")
     }
 
     /** High-frequency breadcrumbs; only written in debuggable builds. */

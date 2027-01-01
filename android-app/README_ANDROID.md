@@ -104,6 +104,12 @@ When a code word appears in the recognized text (case-insensitive substring matc
 - The app must reach the server (`host:port`) outbound, and the server must reach the phone on the configured stop-callback port (default 8080) for `/stop` callbacks. Wi-Fi AP isolation can block the second direction.
 - Only one dialogue is active at a time; other code words are ignored while it runs (except the stop-word pattern, which ends the dialogue).
 
+## Background operation & troubleshooting
+
+- **Auto-resume after a kill.** The service remembers whether recognition was running (`was_running` in the app settings). When the system restarts the service (START_STICKY after an OEM battery kill or a "remove task" swipe) or the app is launched again, recognition resumes automatically; an explicit **Stop** clears the flag so an idle app stays idle. On Huawei/Honor and other aggressive OEMs, additionally exempt the app from battery optimization (and allow autostart if the launcher offers it) so the kill itself does not happen in the first place.
+- **"Hollow" UI on EMUI (buttons/labels invisible).** Observed in the field on a Huawei (EMUI 10) phone after ~23 h of continuous recognition: the view hierarchy and the audio pipeline stayed alive, but no glyph was drawn in the app window (empty pills, empty log) while the system UI kept rendering normally. Restarting the app process restores the text; the transcript history is kept in the service and reappears after relaunch. If you see this, just restart the app.
+- **diag.log size.** The diagnostic log (`Android/data/<pkg>/files/diag.log`) is capped at 4 MB with a single rotation (`diag.log.1`) and is reset on every launch; the high-frequency per-chunk breadcrumbs are written in debuggable builds only. (An older debug build let it grow to 364 MB over 23 h.)
+
 ## Notes / limitations
 - This is a direct port of the streaming/segmentation logic (silence RMS + VAD-by-text heuristic; the silence pause defaults to 800 ms and is configurable in **Settings** → "Silence pause, ms", where 0 disables line closing) but the RNNT greedy decoder in Kotlin is a compact implementation aligned with GigaAM's ONNX streaming graphs; verify on your device/model variant.
 - `v4_rnnt` is ~large (hundreds of MB of weights). On-device CPU inference may be slow on low-end phones; prefer a mid/high-end device. Quantized (int8) export can be added if needed.

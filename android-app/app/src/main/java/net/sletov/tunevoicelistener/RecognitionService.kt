@@ -209,6 +209,16 @@ class RecognitionService : Service() {
         when (action) {
             ACTION_START -> startAll()
             ACTION_STOP -> stopAll()
+            // No action: START_STICKY restart after the process/service was
+            // killed (OEM battery managers, "remove task"), or the plain
+            // startForegroundService() from MainActivity.onCreate. Resume
+            // whatever was running before the death so background operation
+            // survives the kill; a user-initiated Stop clears the flag, so an
+            // idle app stays idle.
+            null -> if (Prefs.getWasRunning(this)) {
+                DiagLog.log("onStartCommand: was running before restart — resuming")
+                startAll()
+            }
         }
         return START_STICKY
     }
@@ -251,6 +261,7 @@ class RecognitionService : Service() {
             return
         }
         running = true
+        Prefs.setWasRunning(this, true)
         // compute the deterministic R2-D2 code-word sounds up front (they are
         // ready the moment a code word is detected)
         textRelay.warmupCodeWordSounds()
@@ -275,6 +286,7 @@ class RecognitionService : Service() {
             return
         }
         running = true
+        Prefs.setWasRunning(this, true)
         microphoneRelay.start()
         emit(
             "system",
@@ -287,6 +299,8 @@ class RecognitionService : Service() {
     fun stopAll() {
         DiagLog.log("stopAll")
         running = false
+        // Explicit stop: do not resume on the next service restart.
+        Prefs.setWasRunning(this, false)
         microphoneRelay.stop()
         jobs.values.forEach { it.cancel() }
         jobs.clear()

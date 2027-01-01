@@ -16,6 +16,24 @@ object Prefs {
     private const val KEY_MIC_AUDIO_PORT = "mic_audio_port"
     private const val KEY_MIC_HTTP_PORT = "mic_http_port"
     private const val KEY_VOLUME_LEVEL = "volume_level"
+    private const val KEY_WAS_RUNNING = "was_running"
+
+    /**
+     * Whether recognition was running when the process last died. Persisted so
+     * a service restart (START_STICKY after an OEM kill / remove-task, or the
+     * next app launch) can resume it: OEMs kill background processes freely,
+     * and without this the recognition stayed stopped until the user pressed
+     * Start again.
+     */
+    fun getWasRunning(context: Context): Boolean {
+        val sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        return sp.getBoolean(KEY_WAS_RUNNING, false)
+    }
+
+    fun setWasRunning(context: Context, running: Boolean) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_WAS_RUNNING, running).apply()
+    }
 
     // Legacy keys from before the mode rename (relay/listening ->
     // processor/microphone): read as a fallback, removed on the next save.

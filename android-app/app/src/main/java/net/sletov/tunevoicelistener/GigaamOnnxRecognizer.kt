@@ -135,7 +135,10 @@ class GigaamOnnxRecognizer(
             // NOTE: the whole concatenation must be wrapped in parentheses —
             // `.format` binds tighter than `+`, so without them it would apply
             // to the second literal only and throw IllegalFormatConversionException.
-            DiagLog.log(
+            // vlog (debug builds only): this line fires per audio chunk, and on
+            // a long-running source it grew diag.log to hundreds of MB; the
+            // 10s perf line in the read loop covers release builds.
+            DiagLog.vlog(
                 ("chunk: wall=%.1fms mel=%.2f front=%.2f step=%.2f decode=%.2f " +
                     "gap=%.1fms steps=%d heap=%dK->%dK").format(
                     wallNs / 1_000_000.0,
