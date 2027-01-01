@@ -35,9 +35,12 @@ class AmbientOverlay(private val activity: Activity) {
 
     private val handler = Handler(Looper.getMainLooper())
 
-    // Pure black, no transparency: the AMOLED pixels must stay dark.
+    // Pure #000000 (fully opaque, no transparency, no alpha): on an AMOLED
+    // panel such pixels switch off completely, so the blacked-out area does
+    // not glow. Anything lighter (grey, translucent layers) would light the
+    // pixels up.
     private val blackView = View(activity).apply {
-        setBackgroundColor(Color.BLACK)
+        setBackgroundColor(BLACK)
         isClickable = true // swallow taps while black; the activity still
         // sees them first via dispatchTouchEvent
         visibility = View.GONE
@@ -169,5 +172,9 @@ class AmbientOverlay(private val activity: Activity) {
     private companion object {
         const val IDLE_TIMEOUT_MS = 60_000L
         const val BASE_ALPHA = 0.45f
+
+        /** Pure #000000, fully opaque: on an AMOLED panel such pixels switch
+         * off completely, so the blacked-out area does not glow. */
+        const val BLACK = 0xFF000000.toInt()
     }
 }
