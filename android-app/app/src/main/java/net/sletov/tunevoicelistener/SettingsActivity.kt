@@ -60,6 +60,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var micCheckBox: CheckBox
     private lateinit var debugCheck: CheckBox
     private lateinit var ambientCheck: CheckBox
+    private lateinit var ambientDimCheck: CheckBox
+    private lateinit var ambientBrightnessInput: EditText
     private lateinit var ambientOverlay: AmbientOverlay
     private lateinit var modeSpinner: Spinner
     private lateinit var micAudioPortInput: EditText
@@ -141,6 +143,8 @@ class SettingsActivity : AppCompatActivity() {
         micCheckBox = findViewById(R.id.usePhoneMicCheck)
         debugCheck = findViewById(R.id.debugCheck)
         ambientCheck = findViewById(R.id.ambientCheck)
+        ambientDimCheck = findViewById(R.id.ambientDimCheck)
+        ambientBrightnessInput = findViewById(R.id.ambientBrightnessInput)
         ambientOverlay = AmbientOverlay(this)
         modeSpinner = findViewById(R.id.modeSpinner)
         micAudioPortInput = findViewById(R.id.micAudioPortInput)
@@ -185,6 +189,25 @@ class SettingsActivity : AppCompatActivity() {
                 "Ambient display",
                 "When on: after 60 seconds without any touch the whole interface goes pure black (the screen stays dark on AMOLED) until the next tap anywhere on the screen. During an active code-word dialogue a white circle appears in the centre of the screen on the device whose audio source feeds the dialogue: it pulses while words are recognized and disappears when the dialogue stops (/stop). Recognition is not affected in either state."
             )
+        }
+        // Ambient brightness controls: dim-to-minimum switch + circle
+        // brightness percentage. Both persisted immediately, live.
+        ambientDimCheck.isChecked = Prefs.getAmbientDim(this)
+        ambientDimCheck.setOnClickListener {
+            Prefs.setAmbientDim(this, ambientDimCheck.isChecked)
+        }
+        findViewById<ImageButton>(R.id.ambientDimHelpBtn).setOnClickListener {
+            showHelp(
+                "Dim during blackout",
+                "When on: while the idle blackout is up the screen brightness drops to the minimum (the app window covers the whole screen, so the whole display goes dark); when off the blackout keeps the system brightness. The dialogue circle raises the brightness to the configured percentage regardless of this switch."
+            )
+        }
+        ambientBrightnessInput.setText(Prefs.getAmbientCircleBrightness(this).toString())
+        ambientBrightnessInput.doAfterTextChanged {
+            val v = ambientBrightnessInput.text.toString().trim().toIntOrNull()
+            if (v != null && v in Prefs.MIN_CIRCLE_BRIGHTNESS..Prefs.MAX_CIRCLE_BRIGHTNESS) {
+                Prefs.setAmbientCircleBrightness(this, v)
+            }
         }
         // Operating mode selector: the app runs in exactly one mode at a time.
         val modeNames = listOf("Microphone (mic → TCP stream, no model)", "Processor (model → text servers)")

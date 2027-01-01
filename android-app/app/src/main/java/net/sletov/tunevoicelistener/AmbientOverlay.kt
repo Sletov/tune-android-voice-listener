@@ -26,6 +26,9 @@ import kotlin.math.min
  *    routeCircleEvent): "show" appears the circle, "word" makes it pulse
  *    smoothly (recognized words are arriving for this dialogue), "hide"
  *    removes it when the dialogue ends.
+ *  - Screen brightness: while the blackout is up the window brightness drops
+ *    to the minimum ([Prefs.getAmbientDim]); while the circle is shown it
+ *    rises to the percentage from Settings ([Prefs.getAmbientCircleBrightness]).
  *
  * Both views live in the activity's decorView — the black view below, the
  * circle above — so the circle stays visible on the blacked-out screen. The
@@ -56,6 +59,7 @@ class AmbientOverlay(private val activity: Activity) {
 
     private var enabled = false
     private var blackVisible = false
+    private var circleVisible = false
     private var pulseAnimator: ObjectAnimator? = null
 
     private val idleRunnable = Runnable { showBlack() }
@@ -88,11 +92,13 @@ class AmbientOverlay(private val activity: Activity) {
     }
 
     /** Call from [Activity.onPause]: drop the timer and the blackout so the
-     * next resume starts from a normal UI. */
+     * next resume starts from a normal UI. The screen brightness override
+     * goes away with it (back to the system value). */
     fun onPause() {
         handler.removeCallbacks(idleRunnable)
         hideBlack()
         hideCircle()
+        updateBrightness()
     }
 
     /** Any touch/key on the screen: lift the blackout and restart the idle timer. */
@@ -112,11 +118,39 @@ class AmbientOverlay(private val activity: Activity) {
         } else {
             onUserInput()
         }
+        updateBrightness()
+    }
+
+    /**
+     * Screen brightness of the app window (the window covers the whole screen
+     * in both states, so this is the brightness the user sees):
+     *  - dialogue circle shown → the percentage from Settings
+     *    ([Prefs.getAmbientCircleBrightness]);
+     *  - otherwise idle blackout up and dimming enabled → minimum (0.0);
+     *  - otherwise → -1, the system brightness.
+     * The override is dropped in [onPause] / when the setting is switched off.
+     */
+    private fun updateBrightness() {
+        val lp = activity.window.attributes
+        val target = when {
+            !enabled -> -1f
+            circleVisible ->
+                Prefs.getAmbientCircleBrightness(activity) / 100f
+            blackVisible && Prefs.getAmbientDim(activity) -> 0f
+            else -> -1f
+        }
+        if (lp.screenBrightness != target) {
+            lp.screenBrightness = target
+            activity.window.attributes = lp
+            android.util.Log.i(TAG, "ambient screen brightness -> $target")
+            DiagLog.vlog("ambient screen brightness -> $target")
+        }
     }
 
     private fun showBlack() {
         blackVisible = true
         blackView.visibility = View.VISIBLE
+        updateBrightness()
         val w = activity.window
         w.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         @Suppress("DEPRECATION")
@@ -129,17 +163,21 @@ class AmbientOverlay(private val activity: Activity) {
         if (!blackVisible) return
         blackVisible = false
         blackView.visibility = View.GONE
+        updateBrightness()
         val w = activity.window
         w.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         @Suppress("DEPRECATION")
         w.decorView.systemUiVisibility = 0
     }
 
-    /** Dialogue started on this device's audio source: circle appears. */
+    /** Dialogue started on this device's audio source: circle appears and
+     * the brightness rises to the configured value. */
     fun showCircle() {
         if (!enabled) return
+        circleVisible = true
         circleView.visibility = View.VISIBLE
         fadeCircleIn()
+        updateBrightness()
     }
 
     /** Words of the active dialogue arrived: smooth blink. */
@@ -148,11 +186,13 @@ class AmbientOverlay(private val activity: Activity) {
         fadeCircleIn()
     }
 
-    /** Dialogue ended: circle disappears. */
+    /** Dialogue ended: circle disappears, brightness goes back. */
     fun hideCircle() {
         pulseAnimator?.cancel()
         pulseAnimator = null
+        circleVisible = false
         circleView.visibility = View.GONE
+        updateBrightness()
     }
 
     /** Bright flash settling to the steady alpha — the smooth blink. */
@@ -170,6 +210,7 @@ class AmbientOverlay(private val activity: Activity) {
         (value * activity.resources.displayMetrics.density).toInt()
 
     private companion object {
+        const val TAG = "TuneVoiceAmbient"
         const val IDLE_TIMEOUT_MS = 60_000L
         const val BASE_ALPHA = 0.45f
 

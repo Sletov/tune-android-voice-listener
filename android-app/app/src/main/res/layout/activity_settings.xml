@@ -359,5 +359,44 @@
                 android:src="@drawable/ic_help" />
         </LinearLayout>
 
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <CheckBox
+                android:id="@+id/ambientDimCheck"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Dim screen to minimum during the idle blackout" />
+
+            <ImageButton
+                android:id="@+id/ambientDimHelpBtn"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/help"
+                android:padding="6dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_help" />
+        </LinearLayout>
+
+        <net.sletov.tunevoicelistener.HelpLabel
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            app:labelText="Screen brightness with the dialogue circle, %"
+            app:helpText="While the white dialogue circle is shown, the screen brightness rises to this percentage (1-100, default 50). Outside of the circle / blackout the system brightness is left alone." />
+
+        <EditText
+            android:id="@+id/ambientBrightnessInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="1-100 (default 50)"
+            android:inputType="number"
+            android:singleLine="true" />
+
     </LinearLayout>
 </ScrollView>

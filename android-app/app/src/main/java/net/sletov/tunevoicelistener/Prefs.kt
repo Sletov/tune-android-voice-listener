@@ -19,6 +19,39 @@ object Prefs {
     private const val KEY_WAS_RUNNING = "was_running"
     private const val KEY_DEBUG = "debug"
     private const val KEY_AMBIENT = "ambient_mode"
+    private const val KEY_AMBIENT_DIM = "ambient_dim_blackout"
+    private const val KEY_AMBIENT_CIRCLE_BRIGHT = "ambient_circle_brightness"
+
+    /** Screen-brightness behaviour of the ambient display:
+     *  - [getAmbientDim]: while the idle blackout is up, drop the screen
+     *    brightness to the minimum (default on; off = leave brightness
+     *    alone during the blackout);
+     *  - [getAmbientCircleBrightness]: while the dialogue circle is shown,
+     *    raise the brightness to this percentage (1-100, default 50). */
+    fun getAmbientDim(context: Context): Boolean {
+        val sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        return sp.getBoolean(KEY_AMBIENT_DIM, true)
+    }
+
+    fun setAmbientDim(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_AMBIENT_DIM, enabled).apply()
+    }
+
+    fun getAmbientCircleBrightness(context: Context): Int {
+        val sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        return sp.getInt(KEY_AMBIENT_CIRCLE_BRIGHT, DEFAULT_CIRCLE_BRIGHTNESS)
+            .coerceIn(MIN_CIRCLE_BRIGHTNESS, MAX_CIRCLE_BRIGHTNESS)
+    }
+
+    fun setAmbientCircleBrightness(context: Context, percent: Int) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            .edit().putInt(KEY_AMBIENT_CIRCLE_BRIGHT, percent).apply()
+    }
+
+    const val MIN_CIRCLE_BRIGHTNESS = 1
+    const val MAX_CIRCLE_BRIGHTNESS = 100
+    const val DEFAULT_CIRCLE_BRIGHTNESS = 50
 
     /**
      * Ambient display switch (Settings → "Ambient display"). When on: after
