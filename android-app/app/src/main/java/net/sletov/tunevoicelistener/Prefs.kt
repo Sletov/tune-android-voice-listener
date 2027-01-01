@@ -26,7 +26,7 @@ object Prefs {
      *  - [getAmbientDim]: while the idle blackout is up, drop the screen
      *    brightness to the minimum (default on; off = leave brightness
      *    alone during the blackout);
-     *  - [getAmbientCircleBrightness]: while the dialogue circle is shown,
+     *  - [getAmbientCircleBrightness]: while the dialogue ring is shown,
      *    raise the brightness to this percentage (1-100, default 50). */
     fun getAmbientDim(context: Context): Boolean {
         val sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -56,10 +56,10 @@ object Prefs {
     /**
      * Ambient display switch (Settings → "Ambient display"). When on: after
      * 60 s without any touch the whole UI goes pure black (AMOLED-friendly,
-     * status/navigation bars hidden) until the next tap, and a white circle
+     * status/navigation bars hidden) until the next tap, and a white ring
      * in the centre marks an active code-word dialogue on the device that
      * owns the dialogue's audio source (pulsing while words arrive). When
-     * off, neither the blackout nor the circle is shown. Defaults to off.
+     * off, neither the blackout nor the ring is shown. Defaults to off.
      */
     fun getAmbient(context: Context): Boolean {
         val sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)

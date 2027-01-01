@@ -20,14 +20,14 @@ import kotlin.math.min
  *    the screen the whole UI is covered by a pure-black view and the status /
  *    navigation bars are hidden, so an AMOLED panel stays dark; the next
  *    touch or key event brings the UI back and restarts the idle countdown.
- *  - Dialogue circle: a white circle in the centre of the screen. The
- *    service routes circle events (show / word / hide) to the device that
- *    owns the active dialogue's audio source (see RecognitionService's
- *    routeCircleEvent): "show" appears the circle, "word" makes it pulse
- *    smoothly (recognized words are arriving for this dialogue), "hide"
- *    removes it when the dialogue ends.
+ *  - Dialogue ring: a white ring (outline, hollow centre) in the centre of
+ *    the screen. The service routes ring events (show / word / hide) to the
+ *    device that owns the active dialogue's audio source (see
+ *    RecognitionService's routeCircleEvent): "show" appears the ring, "word"
+ *    makes it pulse smoothly (recognized words are arriving for this
+ *    dialogue), "hide" removes it when the dialogue ends.
  *  - Screen brightness: while the blackout is up the window brightness drops
- *    to the minimum ([Prefs.getAmbientDim]); while the circle is shown it
+ *    to the minimum ([Prefs.getAmbientDim]); while the ring is shown it
  *    rises to the percentage from Settings ([Prefs.getAmbientCircleBrightness]).
  *
  * Both views live in the activity's decorView — the black view below, the
@@ -50,10 +50,19 @@ class AmbientOverlay(private val activity: Activity) {
     }
 
     private val circleView = object : View(activity) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            // ring: only the outline is drawn, the centre stays transparent
+            // (the blacked-out screen shows through it)
+            style = Paint.Style.STROKE
+            strokeWidth = dp(10f).toFloat()
+        }
         override fun onDraw(canvas: Canvas) {
-            val r = min(width, height) / 2f
-            canvas.drawCircle(r, r, r, paint)
+            // Centre of the view; the stroke centre-line radius is half the
+            // smaller side minus half the stroke, so the outer edge of the
+            // ring touches the view bounds exactly and stays centred.
+            val c = min(width, height) / 2f
+            canvas.drawCircle(c, c, c - paint.strokeWidth / 2f, paint)
         }
     }
 
@@ -124,7 +133,7 @@ class AmbientOverlay(private val activity: Activity) {
     /**
      * Screen brightness of the app window (the window covers the whole screen
      * in both states, so this is the brightness the user sees):
-     *  - dialogue circle shown → the percentage from Settings
+     *  - dialogue ring shown → the percentage from Settings
      *    ([Prefs.getAmbientCircleBrightness]);
      *  - otherwise idle blackout up and dimming enabled → minimum (0.0);
      *  - otherwise → -1, the system brightness.
@@ -170,7 +179,7 @@ class AmbientOverlay(private val activity: Activity) {
         w.decorView.systemUiVisibility = 0
     }
 
-    /** Dialogue started on this device's audio source: circle appears and
+    /** Dialogue started on this device's audio source: the ring appears and
      * the brightness rises to the configured value. */
     fun showCircle() {
         if (!enabled) return
@@ -186,7 +195,7 @@ class AmbientOverlay(private val activity: Activity) {
         fadeCircleIn()
     }
 
-    /** Dialogue ended: circle disappears, brightness goes back. */
+    /** Dialogue ended: the ring disappears, brightness goes back. */
     fun hideCircle() {
         pulseAnimator?.cancel()
         pulseAnimator = null

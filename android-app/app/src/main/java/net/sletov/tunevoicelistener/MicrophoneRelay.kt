@@ -35,7 +35,7 @@ import java.net.URLDecoder
  *    dialogue: the server is about to execute a mapped skill)
  *  - POST /circle?event=show|hide|word → ambient-display circle event for a
  *    dialogue this device's microphone feeds (the processor-mode phone
- *    forwards it): show/hide the white circle, word pulses it
+ *    forwards it): show/hide the white ring, word pulses it
  *
  * Audio format pushed to receivers: 16 kHz, 16-bit signed, mono little-endian
  * PCM — exactly the format a processor-mode TCP source feeds, so a receiver

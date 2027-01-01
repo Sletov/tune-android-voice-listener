@@ -346,7 +346,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="Ambient display (idle black screen + dialogue circle)" />
+                android:text="Ambient display (idle black screen + dialogue ring)" />
 
             <ImageButton
                 android:id="@+id/ambientHelpBtn"
@@ -387,8 +387,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            app:labelText="Screen brightness with the dialogue circle, %"
-            app:helpText="While the white dialogue circle is shown, the screen brightness rises to this percentage (1-100, default 50). Outside of the circle / blackout the system brightness is left alone." />
+            app:labelText="Screen brightness with the dialogue ring, %"
+            app:helpText="While the white dialogue ring is shown, the screen brightness rises to this percentage (1-100, default 50). Outside of the ring / blackout the system brightness is left alone." />
 
         <EditText
             android:id="@+id/ambientBrightnessInput"

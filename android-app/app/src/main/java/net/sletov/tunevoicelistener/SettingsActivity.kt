@@ -187,7 +187,7 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<ImageButton>(R.id.ambientHelpBtn).setOnClickListener {
             showHelp(
                 "Ambient display",
-                "When on: after 60 seconds without any touch the whole interface goes pure black (the screen stays dark on AMOLED) until the next tap anywhere on the screen. During an active code-word dialogue a white circle appears in the centre of the screen on the device whose audio source feeds the dialogue: it pulses while words are recognized and disappears when the dialogue stops (/stop). Recognition is not affected in either state."
+                "When on: after 60 seconds without any touch the whole interface goes pure black (the screen stays dark on AMOLED) until the next tap anywhere on the screen. During an active code-word dialogue a white ring appears in the centre of the screen on the device whose audio source feeds the dialogue: it pulses while words are recognized and disappears when the dialogue stops (/stop). Recognition is not affected in either state."
             )
         }
         // Ambient brightness controls: dim-to-minimum switch + circle
@@ -199,7 +199,7 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<ImageButton>(R.id.ambientDimHelpBtn).setOnClickListener {
             showHelp(
                 "Dim during blackout",
-                "When on: while the idle blackout is up the screen brightness drops to the minimum (the app window covers the whole screen, so the whole display goes dark); when off the blackout keeps the system brightness. The dialogue circle raises the brightness to the configured percentage regardless of this switch."
+                "When on: while the idle blackout is up the screen brightness drops to the minimum (the app window covers the whole screen, so the whole display goes dark); when off the blackout keeps the system brightness. The dialogue ring raises the brightness to the configured percentage regardless of this switch."
             )
         }
         ambientBrightnessInput.setText(Prefs.getAmbientCircleBrightness(this).toString())
