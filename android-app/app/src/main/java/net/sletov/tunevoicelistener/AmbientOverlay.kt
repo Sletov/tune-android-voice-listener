@@ -1,5 +1,7 @@
 package net.sletov.tunevoicelistener
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.graphics.Canvas
@@ -11,6 +13,9 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.Interpolator
 import kotlin.math.min
 
 /**
@@ -23,10 +28,11 @@ import kotlin.math.min
  *  - Dialogue ring: a fully bright white ring (outline, hollow centre) in the
  *    centre of the screen. The service routes ring events (show / word / hide)
  *    to the device that owns the active dialogue's audio source (see
- *    RecognitionService's routeCircleEvent): "show" appears the ring, "word"
- *    makes it pop — a quick scale pulse (recognized words are arriving for
- *    this dialogue; the ring itself stays at full brightness), "hide" removes
- *    it when the dialogue ends.
+ *    RecognitionService's routeCircleEvent): "show" grows the ring out of the
+ *    centre of the screen, "word" makes it pop — a quick scale pulse
+ *    (recognized words are arriving for this dialogue; the ring itself stays
+ *    at full brightness), "hide" shrinks it back into the centre until it
+ *    disappears when the dialogue ends.
  *  - Screen brightness: while the blackout is up the window brightness drops
  *    to the minimum ([Prefs.getAmbientDim]); while the ring is shown it
  *    rises to the percentage from Settings ([Prefs.getAmbientCircleBrightness]).
@@ -73,7 +79,7 @@ class AmbientOverlay(private val activity: Activity) {
     private var enabled = false
     private var blackVisible = false
     private var circleVisible = false
-    private var pulseAnimator: ValueAnimator? = null
+    private var scaleAnimator: ValueAnimator? = null
 
     private val idleRunnable = Runnable { showBlack() }
 
@@ -110,7 +116,8 @@ class AmbientOverlay(private val activity: Activity) {
     fun onPause() {
         handler.removeCallbacks(idleRunnable)
         hideBlack()
-        hideCircle()
+        // Lifecycle paths drop the ring immediately — no exit animation.
+        hideCircle(animated = false)
         updateBrightness()
     }
 
@@ -127,7 +134,7 @@ class AmbientOverlay(private val activity: Activity) {
         if (!value) {
             handler.removeCallbacks(idleRunnable)
             hideBlack()
-            hideCircle()
+            hideCircle(animated = false)
         } else {
             onUserInput()
         }
@@ -183,50 +190,88 @@ class AmbientOverlay(private val activity: Activity) {
         w.decorView.systemUiVisibility = 0
     }
 
-    /** Dialogue started on this device's audio source: the ring appears and
-     * the brightness rises to the configured value. */
+    /** Dialogue started on this device's audio source: the ring grows out of
+     * the centre of the screen and the brightness rises to the configured
+     * value. */
     fun showCircle() {
         if (!enabled) return
         circleVisible = true
         circleView.visibility = View.VISIBLE
-        popCircle()
+        animateScale(0f, 1f, SHOW_DURATION_MS, DecelerateInterpolator()) {}
         updateBrightness()
     }
 
     /** Words of the active dialogue arrived: quick scale pop (the ring itself
-     * is fully bright, so the blink is motion, not alpha). */
+     * is fully bright, so the blink is motion, not alpha). Skipped while the
+     * ring is leaving the screen ([circleVisible] is already false). */
     fun pulseCircle() {
-        if (!enabled || circleView.visibility != View.VISIBLE) return
-        popCircle()
+        if (!enabled || !circleVisible || circleView.visibility != View.VISIBLE) return
+        animateScale(POP_SCALE, 1f, POP_DURATION_MS, DecelerateInterpolator()) {}
     }
 
-    /** Dialogue ended: the ring disappears, brightness goes back. */
-    fun hideCircle() {
-        pulseAnimator?.cancel()
-        pulseAnimator = null
-        circleView.scaleX = 1f
-        circleView.scaleY = 1f
+    /** Dialogue ended: the ring shrinks back into the centre of the screen
+     * and disappears there; brightness goes back right away (the dialogue is
+     * over). Lifecycle paths ([onPause], setting switched off) pass
+     * [animated] = false and drop the ring immediately. */
+    fun hideCircle(animated: Boolean = true) {
+        scaleAnimator?.cancel()
+        scaleAnimator = null
+        val wasVisible = circleView.visibility == View.VISIBLE
         circleVisible = false
-        circleView.visibility = View.GONE
         updateBrightness()
+        if (!wasVisible) {
+            circleView.scaleX = 1f
+            circleView.scaleY = 1f
+            return
+        }
+        if (!animated) {
+            circleView.scaleX = 1f
+            circleView.scaleY = 1f
+            circleView.visibility = View.GONE
+            return
+        }
+        animateScale(circleView.scaleX, 0f, HIDE_DURATION_MS, AccelerateInterpolator()) {
+            circleView.scaleX = 1f
+            circleView.scaleY = 1f
+            circleView.visibility = View.GONE
+        }
     }
 
-    /** Quick scale pop settling back to normal size — the word-arrival
-     * blink. Starts enlarged ([POP_SCALE]) and decelerates to 1.0. */
-    private fun popCircle() {
-        pulseAnimator?.cancel()
-        circleView.scaleX = POP_SCALE
-        circleView.scaleY = POP_SCALE
-        pulseAnimator = ValueAnimator.ofFloat(POP_SCALE, 1f).apply {
-            duration = 400L
-            interpolator = android.view.animation.DecelerateInterpolator()
+    /** Animates the ring scale [from] → [to] around the view centre (the
+     * screen centre), replacing any running scale animation. [onEnd] runs
+     * only when the animation completes on its own — a replaced (cancelled)
+     * animation never fires it. */
+    private fun animateScale(
+        from: Float,
+        to: Float,
+        durationMs: Long,
+        interpolator: Interpolator,
+        onEnd: () -> Unit
+    ) {
+        scaleAnimator?.cancel()
+        circleView.scaleX = from
+        circleView.scaleY = from
+        val animator = ValueAnimator.ofFloat(from, to).apply {
+            duration = durationMs
+            setInterpolator(interpolator)
             addUpdateListener {
                 val s = it.animatedValue as Float
                 circleView.scaleX = s
                 circleView.scaleY = s
             }
-            start()
         }
+        var canceled = false
+        animator.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationCancel(animation: Animator) {
+                canceled = true
+            }
+
+            override fun onAnimationEnd(animation: Animator) {
+                if (!canceled) onEnd()
+            }
+        })
+        scaleAnimator = animator
+        animator.start()
     }
 
     private fun dp(value: Float): Int =
@@ -236,9 +281,18 @@ class AmbientOverlay(private val activity: Activity) {
         const val TAG = "TuneVoiceAmbient"
         const val IDLE_TIMEOUT_MS = 60_000L
 
+        /** Ring grows out of the screen centre when a dialogue starts. */
+        const val SHOW_DURATION_MS = 300L
+
+        /** Ring shrinks back into the screen centre when a dialogue ends. */
+        const val HIDE_DURATION_MS = 300L
+
         /** Enlarged size of the word-arrival scale pop (the ring itself is
          * drawn fully bright — its alpha has no flash headroom). */
         const val POP_SCALE = 1.1f
+
+        /** Duration of the word-arrival scale pop. */
+        const val POP_DURATION_MS = 400L
 
         /** Pure #000000, fully opaque: on an AMOLED panel such pixels switch
          * off completely, so the blacked-out area does not glow. */
